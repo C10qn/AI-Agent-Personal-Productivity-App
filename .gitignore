@@ -1,0 +1,17 @@
+node_modules/
+dist/
+build/
+.expo/
+.env
+.env.*
+!.env.example
+*.log
+coverage/
+.DS_Store
+
+# Local proposal-review and document-extraction artifacts
+_docx_extract/
+_proposal_review/
+proposal_req_extract/
+proposal_requirements_images/
+docs/superpowers/

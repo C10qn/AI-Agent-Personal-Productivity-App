@@ -1,0 +1,9 @@
+{
+  "name": "ai-personal-management-backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Backend API for the AI-Assisted Personal Management Application",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}
