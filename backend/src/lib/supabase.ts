@@ -31,3 +31,13 @@ export function createSupabaseClient() {
     },
   );
 }
+
+/** Performs a minimal read to verify the backend can reach Supabase. */
+export async function checkSupabaseConnection() {
+  const { error } = await createSupabaseClient()
+    .from("profiles")
+    .select("id", { head: true })
+    .limit(1);
+
+  return { ok: error === null };
+}
