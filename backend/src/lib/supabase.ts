@@ -19,7 +19,7 @@ function requireEnvironmentVariable(name: "SUPABASE_URL" | "SUPABASE_ANON_KEY") 
  * the context of the signed-in user and Supabase Row Level Security remains
  * active. Background agent jobs will use a separate, server-only client.
  */
-export function createSupabaseClient() {
+export function createSupabaseClient(accessToken?: string) {
   return createClient(
     requireEnvironmentVariable("SUPABASE_URL"),
     requireEnvironmentVariable("SUPABASE_ANON_KEY"),
@@ -28,16 +28,31 @@ export function createSupabaseClient() {
         autoRefreshToken: false,
         persistSession: false,
       },
+      global: accessToken
+        ? { headers: { Authorization: `Bearer ${accessToken}` } }
+        : undefined,
     },
   );
 }
 
 /** Performs a minimal read to verify the backend can reach Supabase. */
 export async function checkSupabaseConnection() {
-  const { error } = await createSupabaseClient()
+  const { error, status, statusText } = await createSupabaseClient()
     .from("profiles")
     .select("id", { head: true })
     .limit(1);
 
-  return { ok: error === null };
+  return {
+    ok: error === null,
+    status,
+    statusText,
+    error: error
+      ? {
+          code: error.code,
+          details: error.details,
+          hint: error.hint,
+          message: error.message,
+        }
+      : null,
+  };
 }
