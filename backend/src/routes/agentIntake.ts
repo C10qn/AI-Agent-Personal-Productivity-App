@@ -1,0 +1,63 @@
+import { Router } from "express";
+import { z } from "zod";
+
+import {
+  agentDraftSchema,
+  createAgentIntakeResponse,
+  emptyAgentDraft,
+} from "../lib/agentIntake.js";
+import { createSupabaseClient } from "../lib/supabase.js";
+import {
+  type AuthenticatedRequest,
+  requireAuthenticatedUser,
+} from "../middleware/requireAuthenticatedUser.js";
+
+const agentIntakeRequestSchema = z.object({
+  message: z.string().trim().min(1).max(2_000),
+  draft: agentDraftSchema.optional(),
+});
+
+export const agentIntakeRouter = Router();
+
+agentIntakeRouter.post("/", requireAuthenticatedUser, async (request, response) => {
+  const parsed = agentIntakeRequestSchema.safeParse(request.body);
+
+  if (!parsed.success) {
+    response.status(400).json({
+      message: "The agent message or draft is invalid.",
+      issues: parsed.error.flatten(),
+    });
+    return;
+  }
+
+  const authenticatedRequest = request as AuthenticatedRequest;
+  const { data: existingPlans, error: plansError } = await createSupabaseClient(
+    authenticatedRequest.auth.accessToken,
+  )
+    .from("recurring_plans")
+    .select("title, plan_type, frequency, starts_at, ends_at, amount, currency")
+    .eq("user_id", authenticatedRequest.auth.userId)
+    .in("status", ["active", "paused"])
+    .order("starts_at", { ascending: false })
+    .limit(20);
+
+  if (plansError) {
+    response.status(500).json({ message: "Existing recurring plans could not be loaded." });
+    return;
+  }
+
+  try {
+    const agentResponse = await createAgentIntakeResponse({
+      message: parsed.data.message,
+      draft: parsed.data.draft ?? emptyAgentDraft,
+      existingPlans: existingPlans ?? [],
+    });
+
+    response.json(agentResponse);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "The agent is unavailable.";
+    response.status(message === "OPENAI_API_KEY is not configured." ? 503 : 502).json({
+      message: "The agent could not respond right now.",
+    });
+  }
+});
