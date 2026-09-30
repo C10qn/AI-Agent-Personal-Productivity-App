@@ -2,6 +2,7 @@ import cors from "cors";
 import express from "express";
 
 import { healthRouter } from "./routes/health.js";
+import { financialTransactionsRouter } from "./routes/financialTransactions.js";
 import { recurringPlansRouter } from "./routes/recurringPlans.js";
 
 export function createApp() {
@@ -10,6 +11,7 @@ export function createApp() {
   app.use(cors());
   app.use(express.json({ limit: "1mb" }));
   app.use("/api/v1/health", healthRouter);
+  app.use("/api/v1/financial-transactions", financialTransactionsRouter);
   app.use("/api/v1/recurring-plans", recurringPlansRouter);
 
   return app;
