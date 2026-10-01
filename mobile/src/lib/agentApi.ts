@@ -1,0 +1,58 @@
+export type AgentDraft = {
+  title: string | null;
+  planType: "payment" | "activity" | null;
+  amount: number | null;
+  currency: string | null;
+  frequency: "daily" | "weekly" | "monthly" | "yearly" | "custom" | null;
+  startsAt: string | null;
+  endsAt: string | null;
+  dueDay: number | null;
+  reminderOffsets: number[];
+  calendarSyncEnabled: boolean | null;
+};
+
+export type AgentResponse = {
+  action: "ask_question" | "propose_recurring_plan" | "cannot_help";
+  question: string;
+  field: string | null;
+  options: Array<{ label: string; value: string }>;
+  allowFreeText: boolean;
+  draft: AgentDraft;
+};
+
+const apiBaseUrl = process.env.EXPO_PUBLIC_API_BASE_URL?.replace(/\/$/, "");
+
+function requireApiBaseUrl() {
+  if (!apiBaseUrl) {
+    throw new Error("EXPO_PUBLIC_API_BASE_URL is missing in mobile/.env.");
+  }
+  return apiBaseUrl;
+}
+
+async function request(path: string, accessToken: string, body: object) {
+  const response = await fetch(`${requireApiBaseUrl()}${path}`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+
+  const payload = (await response.json()) as Record<string, unknown>;
+  if (!response.ok) {
+    throw new Error(typeof payload.message === "string" ? payload.message : "Request failed.");
+  }
+  return payload;
+}
+
+export async function askAgent(accessToken: string, message: string, draft: AgentDraft) {
+  return (await request("/api/v1/agent/intake", accessToken, { message, draft })) as AgentResponse;
+}
+
+export async function confirmRecurringPlan(accessToken: string, draft: AgentDraft) {
+  return request("/api/v1/agent/confirmations/recurring-plan", accessToken, {
+    confirmed: true,
+    draft,
+  });
+}

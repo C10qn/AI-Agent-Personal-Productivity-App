@@ -1,0 +1,9 @@
+{
+  "expo": {
+    "name": "AI Agent Productivity",
+    "slug": "ai-agent-productivity",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light"
+  }
+}
