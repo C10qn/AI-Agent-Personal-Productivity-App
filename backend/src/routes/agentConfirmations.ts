@@ -1,0 +1,87 @@
+import { Router } from "express";
+import { z } from "zod";
+
+import { createSupabaseClient } from "../lib/supabase.js";
+import {
+  type AuthenticatedRequest,
+  requireAuthenticatedUser,
+} from "../middleware/requireAuthenticatedUser.js";
+
+export const recurringPlanConfirmationSchema = z
+  .object({
+    confirmed: z.literal(true),
+    draft: z.object({
+      title: z.string().trim().min(1).max(120),
+      planType: z.enum(["payment", "activity"]),
+      amount: z.number().positive().nullable(),
+      currency: z.string().trim().length(3).toUpperCase().nullable(),
+      frequency: z.enum(["daily", "weekly", "monthly", "yearly", "custom"]),
+      startsAt: z.string().datetime({ offset: true }),
+      endsAt: z.string().datetime({ offset: true }).nullable(),
+      reminderOffsets: z.array(z.number().int().nonnegative()).max(10).default([7, 1]),
+      calendarSyncEnabled: z.boolean().nullable().default(false),
+    }),
+  })
+  .superRefine(({ draft }, context) => {
+    if (draft.planType === "payment" && (!draft.amount || !draft.currency)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "A payment requires both an amount and a three-letter currency.",
+        path: ["draft", "amount"],
+      });
+    }
+
+    if (draft.endsAt && new Date(draft.endsAt) < new Date(draft.startsAt)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "The end date must be on or after the start date.",
+        path: ["draft", "endsAt"],
+      });
+    }
+  });
+
+export const agentConfirmationsRouter = Router();
+
+agentConfirmationsRouter.post(
+  "/recurring-plan",
+  requireAuthenticatedUser,
+  async (request, response) => {
+    const parsed = recurringPlanConfirmationSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      response.status(400).json({
+        message: "The proposed recurring plan is incomplete or invalid.",
+        issues: parsed.error.flatten(),
+      });
+      return;
+    }
+
+    const authenticatedRequest = request as AuthenticatedRequest;
+    const { draft } = parsed.data;
+    const { data, error } = await createSupabaseClient(authenticatedRequest.auth.accessToken)
+      .from("recurring_plans")
+      .insert({
+        user_id: authenticatedRequest.auth.userId,
+        title: draft.title,
+        plan_type: draft.planType,
+        amount: draft.amount,
+        currency: draft.currency,
+        frequency: draft.frequency,
+        interval_count: 1,
+        starts_at: draft.startsAt,
+        ends_at: draft.endsAt,
+        timezone: "Asia/Kuala_Lumpur",
+        reminder_offsets: draft.reminderOffsets,
+        calendar_sync_enabled: draft.calendarSyncEnabled,
+      })
+      .select()
+      .single();
+
+    if (error) {
+      response.status(500).json({ message: "The confirmed recurring plan could not be saved." });
+      return;
+    }
+
+    response.status(201).json({ plan: data });
+  },
+);

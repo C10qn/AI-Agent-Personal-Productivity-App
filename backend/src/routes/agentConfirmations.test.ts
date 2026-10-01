@@ -1,0 +1,47 @@
+import { describe, expect, it } from "vitest";
+
+import { recurringPlanConfirmationSchema } from "./agentConfirmations.js";
+
+const paymentDraft = {
+  title: "Monthly rent",
+  planType: "payment",
+  amount: 1200,
+  currency: "myr",
+  frequency: "monthly",
+  startsAt: "2026-10-01T00:00:00+08:00",
+  endsAt: "2028-09-01T00:00:00+08:00",
+  reminderOffsets: [7, 1],
+  calendarSyncEnabled: false,
+};
+
+describe("recurring plan confirmation", () => {
+  it("accepts an explicit confirmation and normalizes currency", () => {
+    const result = recurringPlanConfirmationSchema.safeParse({
+      confirmed: true,
+      draft: paymentDraft,
+    });
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.draft.currency).toBe("MYR");
+    }
+  });
+
+  it("rejects saving a plan without explicit confirmation", () => {
+    expect(
+      recurringPlanConfirmationSchema.safeParse({
+        confirmed: false,
+        draft: paymentDraft,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("rejects a payment without an amount", () => {
+    expect(
+      recurringPlanConfirmationSchema.safeParse({
+        confirmed: true,
+        draft: { ...paymentDraft, amount: null },
+      }).success,
+    ).toBe(false);
+  });
+});
