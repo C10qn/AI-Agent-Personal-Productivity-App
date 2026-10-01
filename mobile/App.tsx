@@ -40,6 +40,7 @@ export default function App() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState<AgentDraft>(emptyDraft);
   const [agentResponse, setAgentResponse] = useState<AgentResponse | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -73,6 +74,7 @@ export default function App() {
     if (!trimmedMessage || !session) return;
 
     setLoading(true);
+    setErrorMessage(null);
     setMessages((current) => [...current, { role: "user", text: trimmedMessage }]);
     setMessage("");
     try {
@@ -81,7 +83,7 @@ export default function App() {
       setAgentResponse(response);
       setMessages((current) => [...current, { role: "agent", text: response.question }]);
     } catch (error) {
-      Alert.alert("Agent unavailable", error instanceof Error ? error.message : "Please try again.");
+      setErrorMessage(error instanceof Error ? error.message : "The agent could not respond. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -90,13 +92,14 @@ export default function App() {
   async function confirmPlan() {
     if (!session) return;
     setLoading(true);
+    setErrorMessage(null);
     try {
       await confirmRecurringPlan(session.access_token, draft);
       setMessages((current) => [...current, { role: "agent", text: "Your recurring plan has been saved." }]);
       setDraft(emptyDraft);
       setAgentResponse(null);
     } catch (error) {
-      Alert.alert("Could not save plan", error instanceof Error ? error.message : "Please try again.");
+      setErrorMessage(error instanceof Error ? error.message : "The plan could not be saved. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -153,6 +156,7 @@ export default function App() {
               <Text style={styles.primaryButtonText}>Confirm and save plan</Text>
             </Pressable>
           )}
+          {errorMessage && <Text style={styles.errorText}>{errorMessage}</Text>}
         </ScrollView>
         <View style={styles.composer}>
           <TextInput editable={!loading} multiline onChangeText={setMessage} placeholder="Tell your agent what you need…" style={styles.composerInput} value={message} />
@@ -181,6 +185,7 @@ const styles = StyleSheet.create({
   bubble: { borderRadius: 16, maxWidth: "88%", padding: 14 }, userBubble: { alignSelf: "flex-end", backgroundColor: "#4355c5" }, agentBubble: { alignSelf: "flex-start", backgroundColor: "#ffffff" },
   userText: { color: "#ffffff", fontSize: 16, lineHeight: 22 }, agentText: { color: "#28324b", fontSize: 16, lineHeight: 22 },
   options: { flexDirection: "row", flexWrap: "wrap", gap: 8 }, optionButton: { backgroundColor: "#e9ebff", borderRadius: 20, paddingHorizontal: 14, paddingVertical: 10 }, optionText: { color: "#3647ad", fontWeight: "700" },
+  errorText: { backgroundColor: "#fff0f0", borderRadius: 10, color: "#a12929", lineHeight: 21, padding: 13 },
   confirmButton: { alignItems: "center", backgroundColor: "#269b70", borderRadius: 12, marginTop: 4, padding: 16 },
   composer: { alignItems: "flex-end", backgroundColor: "#ffffff", borderTopColor: "#e6e8f0", borderTopWidth: 1, flexDirection: "row", gap: 10, padding: 12 },
   composerInput: { backgroundColor: "#f2f3f8", borderRadius: 12, flex: 1, fontSize: 16, maxHeight: 100, minHeight: 50, padding: 13 },
