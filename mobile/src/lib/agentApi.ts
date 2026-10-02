@@ -30,20 +30,35 @@ function requireApiBaseUrl() {
 }
 
 async function request(path: string, accessToken: string, body: object) {
-  const response = await fetch(`${requireApiBaseUrl()}${path}`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-  });
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 60_000);
 
-  const payload = (await response.json()) as Record<string, unknown>;
-  if (!response.ok) {
-    throw new Error(typeof payload.message === "string" ? payload.message : "Request failed.");
+  try {
+    const response = await fetch(`${requireApiBaseUrl()}${path}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+
+    const payload = (await response.json()) as Record<string, unknown>;
+    if (!response.ok) {
+      throw new Error(typeof payload.message === "string" ? payload.message : "Request failed.");
+    }
+
+    return payload;
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new Error("The agent took too long to respond. Please try again.");
+    }
+
+    throw error;
+  } finally {
+    clearTimeout(timeoutId);
   }
-  return payload;
 }
 
 export async function askAgent(accessToken: string, message: string, draft: AgentDraft) {

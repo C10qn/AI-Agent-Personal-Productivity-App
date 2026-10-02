@@ -162,6 +162,17 @@ For an activity, collect title, frequency, start date, and a reminder preference
 When all essential details are known, return propose_recurring_plan and a concise confirmation question. Never claim that anything has been saved.
 If the request is outside these two intents, return cannot_help with an explanation.`;
 
+const openRouterOutputInstructions = `Return only one JSON object. Do not include a JSON schema, Markdown, or explanatory text outside the object.
+The object must have exactly these keys: action, question, field, options, allowFreeText, draft.
+action must be ask_question, propose_recurring_plan, or cannot_help.
+field must be title, planType, amount, currency, frequency, startsAt, endsAt, dueDay, reminderOffsets, calendarSyncEnabled, or null.
+options is an array of zero to four objects, each with a label and value string.
+draft must have exactly these keys: title, planType, amount, currency, frequency, startsAt, endsAt, dueDay, reminderOffsets, calendarSyncEnabled.
+draft.planType must be payment, activity, or null. draft.frequency must be daily, weekly, monthly, yearly, custom, or null.
+draft.amount must be a positive number or null. draft.currency must be a three-letter currency code or null.
+draft.dueDay must be an integer from 1 to 31 or null. draft.reminderOffsets must be an array of non-negative integers.
+All unknown draft values must be null, except reminderOffsets which must be an empty array when unknown.`;
+
 function parseAgentOutput(outputText: string, provider: string) {
   let jsonText = outputText.trim();
 
@@ -243,20 +254,31 @@ async function createOpenRouterResponse(input: {
     throw new Error("OPENROUTER_API_KEY is not configured.");
   }
 
-  const openRouterResponse = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: process.env.OPENROUTER_MODEL,
-      messages: [
-        { role: "system", content: `${agentInstructions}\nReturn only one JSON object that follows this schema exactly: ${JSON.stringify(responseFormat.schema)}` },
-        { role: "user", content: buildAgentInput(input) },
-      ],
-    }),
-  });
+  let openRouterResponse: Response;
+  try {
+    openRouterResponse = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: process.env.OPENROUTER_MODEL,
+        messages: [
+          { role: "system", content: `${agentInstructions}\n${openRouterOutputInstructions}` },
+          { role: "user", content: buildAgentInput(input) },
+        ],
+        response_format: { type: "json_object" },
+      }),
+      signal: AbortSignal.timeout(45_000),
+    });
+  } catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError") {
+      throw new Error("OpenRouter request timed out.");
+    }
+
+    throw error;
+  }
 
   if (!openRouterResponse.ok) {
     throw new Error(`OpenRouter request failed with status ${openRouterResponse.status}.`);
