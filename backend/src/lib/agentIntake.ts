@@ -153,7 +153,52 @@ const responseFormat = {
   },
 } as const;
 
-export async function createAgentIntakeResponse(input: {
+const agentInstructions = `You are the guided intake agent for a personal productivity app.
+Your only job in this request is to help create one recurring payment or activity.
+Use the supplied draft and existing plans as the source of truth; do not invent facts.
+Ask for one missing essential field at a time. For common choices, include 2 to 4 useful options and always allow free text.
+For a recurring payment, collect title, amount, currency, frequency, start date, due day when relevant, and end date or duration.
+For an activity, collect title, frequency, start date, and a reminder preference.
+When all essential details are known, return propose_recurring_plan and a concise confirmation question. Never claim that anything has been saved.
+If the request is outside these two intents, return cannot_help with an explanation.`;
+
+function parseAgentOutput(outputText: string, provider: string) {
+  let jsonText = outputText.trim();
+
+  // Some chat-completions models wrap otherwise valid JSON in a Markdown code fence.
+  if (jsonText.startsWith("```")) {
+    jsonText = jsonText.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  }
+
+  let rawOutput: unknown;
+  try {
+    rawOutput = JSON.parse(jsonText);
+  } catch {
+    throw new Error(`${provider} returned a non-JSON agent response.`);
+  }
+
+  const parsed = agentIntakeOutputSchema.safeParse(rawOutput);
+
+  if (!parsed.success) {
+    throw new Error(`${provider} returned an invalid agent response.`);
+  }
+
+  return parsed.data;
+}
+
+function buildAgentInput(input: {
+  message: string;
+  draft: AgentDraft;
+  existingPlans: ExistingPlan[];
+}) {
+  return JSON.stringify({
+    userMessage: input.message,
+    currentDraft: input.draft,
+    existingRecurringPlans: input.existingPlans,
+  });
+}
+
+async function createOpenAiResponse(input: {
   message: string;
   draft: AgentDraft;
   existingPlans: ExistingPlan[];
@@ -173,19 +218,8 @@ export async function createAgentIntakeResponse(input: {
     body: JSON.stringify({
       model: process.env.OPENAI_MODEL ?? "gpt-5-mini",
       store: false,
-      instructions: `You are the guided intake agent for a personal productivity app.
-Your only job in this request is to help create one recurring payment or activity.
-Use the supplied draft and existing plans as the source of truth; do not invent facts.
-Ask for one missing essential field at a time. For common choices, include 2 to 4 useful options and always allow free text.
-For a recurring payment, collect title, amount, currency, frequency, start date, due day when relevant, and end date or duration.
-For an activity, collect title, frequency, start date, and a reminder preference.
-When all essential details are known, return propose_recurring_plan and a concise confirmation question. Never claim that anything has been saved.
-If the request is outside these two intents, return cannot_help with an explanation.`,
-      input: JSON.stringify({
-        userMessage: input.message,
-        currentDraft: input.draft,
-        existingRecurringPlans: input.existingPlans,
-      }),
+      instructions: agentInstructions,
+      input: buildAgentInput(input),
       text: { format: responseFormat },
     }),
   });
@@ -195,11 +229,62 @@ If the request is outside these two intents, return cannot_help with an explanat
   }
 
   const payload = (await openAiResponse.json()) as { output_text?: string };
-  const parsed = agentIntakeOutputSchema.safeParse(JSON.parse(payload.output_text ?? ""));
+  return parseAgentOutput(payload.output_text ?? "", "OpenAI");
+}
 
-  if (!parsed.success) {
-    throw new Error("OpenAI returned an invalid agent response.");
+async function createOpenRouterResponse(input: {
+  message: string;
+  draft: AgentDraft;
+  existingPlans: ExistingPlan[];
+}) {
+  const apiKey = process.env.OPENROUTER_API_KEY;
+
+  if (!apiKey) {
+    throw new Error("OPENROUTER_API_KEY is not configured.");
   }
 
-  return parsed.data;
+  const openRouterResponse = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: process.env.OPENROUTER_MODEL,
+      messages: [
+        { role: "system", content: `${agentInstructions}\nReturn only one JSON object that follows this schema exactly: ${JSON.stringify(responseFormat.schema)}` },
+        { role: "user", content: buildAgentInput(input) },
+      ],
+    }),
+  });
+
+  if (!openRouterResponse.ok) {
+    throw new Error(`OpenRouter request failed with status ${openRouterResponse.status}.`);
+  }
+
+  const payload = (await openRouterResponse.json()) as {
+    choices?: Array<{ message?: { content?: string | null } }>;
+  };
+  return parseAgentOutput(payload.choices?.[0]?.message?.content ?? "", "OpenRouter");
+}
+
+export async function createAgentIntakeResponse(input: {
+  message: string;
+  draft: AgentDraft;
+  existingPlans: ExistingPlan[];
+}) {
+  const provider = process.env.AI_PROVIDER ?? "openai";
+
+  if (provider === "openrouter") {
+    if (!process.env.OPENROUTER_MODEL) {
+      throw new Error("OPENROUTER_MODEL is not configured.");
+    }
+    return createOpenRouterResponse(input);
+  }
+
+  if (provider === "openai") {
+    return createOpenAiResponse(input);
+  }
+
+  throw new Error("AI_PROVIDER must be either openai or openrouter.");
 }

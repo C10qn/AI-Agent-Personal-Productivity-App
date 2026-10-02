@@ -56,13 +56,15 @@ agentIntakeRouter.post("/", requireAuthenticatedUser, async (request, response) 
     response.json(agentResponse);
   } catch (error) {
     const message = error instanceof Error ? error.message : "The agent is unavailable.";
-    const noApiKey = message === "OPENAI_API_KEY is not configured.";
+    const unavailableConfiguration = message.endsWith("is not configured.") || message.startsWith("AI_PROVIDER must");
     const noCredits = message.includes("OpenAI request failed with status 429.");
 
-    response.status(noApiKey || noCredits ? 503 : 502).json({
+    response.status(unavailableConfiguration || noCredits ? 503 : 502).json({
       message: noCredits
         ? "The OpenAI API account has no credits remaining. Add API credits, then try again."
-        : "The agent could not respond right now.",
+        : unavailableConfiguration
+          ? "The selected AI provider is not configured on the server."
+          : "The agent could not respond right now.",
     });
   }
 });
