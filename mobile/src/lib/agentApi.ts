@@ -12,7 +12,7 @@ export type AgentDraft = {
 };
 
 export type AgentResponse = {
-  action: "ask_question" | "propose_recurring_plan" | "propose_defer_occurrence" | "cannot_help";
+  action: "ask_question" | "propose_recurring_plan" | "propose_defer_occurrence" | "answer_conversation" | "cannot_help";
   question: string;
   field: string | null;
   options: Array<{ label: string; value: string }>;

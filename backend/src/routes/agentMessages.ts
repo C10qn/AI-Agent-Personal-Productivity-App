@@ -51,8 +51,7 @@ agentMessagesRouter.get("/", requireAuthenticatedUser, async (request, response)
     .select("id, role, content, created_at")
     .eq("user_id", authenticatedRequest.auth.userId)
     .gte("expires_at", now)
-    .order("created_at", { ascending: true })
-    .limit(100);
+    .order("created_at", { ascending: true });
 
   if (error) {
     response.status(500).json({ message: "Conversation history could not be loaded." });

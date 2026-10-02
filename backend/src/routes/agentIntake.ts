@@ -60,6 +60,11 @@ agentIntakeRouter.post("/", (request, response, next) => {
     effectiveFor: string;
     status: string;
   }> = [];
+  let recentConversation: Array<{
+    role: "user" | "agent";
+    content: string;
+    createdAt: string;
+  }> = [];
 
   if (!isAgentDemoMode()) {
     const authenticatedRequest = request as AuthenticatedRequest;
@@ -117,6 +122,27 @@ agentIntakeRouter.post("/", (request, response, next) => {
           }]
         : [];
     });
+
+    const { data: storedMessages, error: historyError } = await createSupabaseClient(
+      authenticatedRequest.auth.accessToken,
+    )
+      .from("agent_conversation_messages")
+      .select("role, content, created_at")
+      .eq("user_id", authenticatedRequest.auth.userId)
+      .gte("expires_at", new Date().toISOString())
+      .order("created_at", { ascending: true });
+
+    if (historyError) {
+      // History is optional. For example, the database migration may not have
+      // been applied yet; core agent actions must still be available.
+      console.warn("Recent conversation could not be loaded for agent context.");
+    } else {
+      recentConversation = (storedMessages ?? []).map((storedMessage) => ({
+        role: storedMessage.role as "user" | "agent",
+        content: storedMessage.content,
+        createdAt: storedMessage.created_at,
+      }));
+    }
   }
 
   try {
@@ -125,6 +151,7 @@ agentIntakeRouter.post("/", (request, response, next) => {
       draft: parsed.data.draft ?? emptyAgentDraft,
       existingPlans,
       eligibleOccurrences,
+      recentConversation,
     });
 
     if (!isAgentDemoMode()) {

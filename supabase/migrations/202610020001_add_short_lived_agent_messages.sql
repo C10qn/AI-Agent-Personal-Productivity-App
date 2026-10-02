@@ -1,5 +1,5 @@
--- Short-lived UI conversation history. This table is intentionally separate
--- from agent memory: planning decisions continue to use structured module data.
+-- Short-lived conversation context. It can help the agent continue a recent
+-- discussion, while structured module data remains authoritative for actions.
 create table if not exists public.agent_conversation_messages (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,

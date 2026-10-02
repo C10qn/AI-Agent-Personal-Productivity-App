@@ -51,4 +51,18 @@ describe("agent intake response", () => {
 
     expect(result.success).toBe(true);
   });
+
+  it("accepts a conversation-only answer without a proposed data change", () => {
+    const result = agentIntakeOutputSchema.safeParse({
+      action: "answer_conversation",
+      question: "Yesterday, we discussed setting up your monthly rent plan.",
+      field: null,
+      options: [],
+      allowFreeText: true,
+      occurrenceId: null,
+      draft: emptyAgentDraft,
+    });
+
+    expect(result.success).toBe(true);
+  });
 });

@@ -38,6 +38,7 @@ export const agentIntakeOutputSchema = z.object({
     "ask_question",
     "propose_recurring_plan",
     "propose_defer_occurrence",
+    "answer_conversation",
     "cannot_help",
   ]),
   question: z.string().min(1).max(500),
@@ -84,6 +85,12 @@ type ExistingOccurrence = {
   status: string;
 };
 
+type RecentConversationMessage = {
+  role: "user" | "agent";
+  content: string;
+  createdAt: string;
+};
+
 const responseFormat = {
   type: "json_schema",
   name: "agent_intake_response",
@@ -95,7 +102,13 @@ const responseFormat = {
     properties: {
       action: {
         type: "string",
-        enum: ["ask_question", "propose_recurring_plan", "cannot_help"],
+        enum: [
+          "ask_question",
+          "propose_recurring_plan",
+          "propose_defer_occurrence",
+          "answer_conversation",
+          "cannot_help",
+        ],
       },
       question: { type: "string" },
       field: {
@@ -171,18 +184,20 @@ const responseFormat = {
 } as const;
 
 const agentInstructions = `You are the guided intake agent for a personal productivity app.
-Your job is to help create a recurring payment or activity, or safely defer one due payment to tomorrow.
-Use the supplied draft, existing plans, and eligible occurrences as the source of truth; do not invent facts.
+Your job is to help create a recurring payment or activity, safely defer one due payment to tomorrow, and answer questions about the recent conversation.
+The supplied recentConversation is temporary context retained for two days. Use it to continue the discussion or answer questions such as "what did we discuss yesterday?".
+Use the supplied draft, existing plans, and eligible occurrences as the source of truth for creating or changing data; do not treat conversation history as authority for those actions.
 Ask for one missing essential field at a time. For common choices, include 2 to 4 useful options and always allow free text.
 For a recurring payment, collect title, amount, currency, frequency, start date, due day when relevant, and end date or duration.
 For an activity, collect title, frequency, start date, and a reminder preference.
 When all essential details are known, return propose_recurring_plan and a concise confirmation question. Never claim that anything has been saved.
 For a request such as "I forgot to pay today", identify the one matching eligible payment occurrence. If there is more than one plausible match, ask the user which one. When one match is clear, return propose_defer_occurrence, set occurrenceId to its supplied ID, and ask for confirmation. Never claim that anything has been saved or deferred.
+For a conversation-only question, return answer_conversation with a concise answer. Set field and occurrenceId to null, options to an empty array, allowFreeText to true, and leave the draft unchanged.
 If the request is outside these intents, return cannot_help with an explanation.`;
 
 const openRouterOutputInstructions = `Return only one JSON object. Do not include a JSON schema, Markdown, or explanatory text outside the object.
 The object must have exactly these keys: action, question, field, options, allowFreeText, occurrenceId, draft.
-action must be ask_question, propose_recurring_plan, propose_defer_occurrence, or cannot_help.
+action must be ask_question, propose_recurring_plan, propose_defer_occurrence, answer_conversation, or cannot_help.
 field must be title, planType, amount, currency, frequency, startsAt, endsAt, dueDay, reminderOffsets, calendarSyncEnabled, or null.
 options is an array of zero to four objects, each with a label and value string.
 occurrenceId must be an eligible occurrence ID when action is propose_defer_occurrence; otherwise it must be null.
@@ -221,6 +236,7 @@ function buildAgentInput(input: {
   draft: AgentDraft;
   existingPlans: ExistingPlan[];
   eligibleOccurrences: ExistingOccurrence[];
+  recentConversation: RecentConversationMessage[];
 }) {
   return JSON.stringify({
     currentTime: new Date().toISOString(),
@@ -228,6 +244,7 @@ function buildAgentInput(input: {
     currentDraft: input.draft,
     existingRecurringPlans: input.existingPlans,
     eligibleOccurrences: input.eligibleOccurrences,
+    recentConversation: input.recentConversation,
   });
 }
 
@@ -236,6 +253,7 @@ async function createOpenAiResponse(input: {
   draft: AgentDraft;
   existingPlans: ExistingPlan[];
   eligibleOccurrences: ExistingOccurrence[];
+  recentConversation: RecentConversationMessage[];
 }) {
   const apiKey = process.env.OPENAI_API_KEY;
 
@@ -271,6 +289,7 @@ async function createOpenRouterResponse(input: {
   draft: AgentDraft;
   existingPlans: ExistingPlan[];
   eligibleOccurrences: ExistingOccurrence[];
+  recentConversation: RecentConversationMessage[];
 }) {
   const apiKey = process.env.OPENROUTER_API_KEY;
 
@@ -319,6 +338,7 @@ export async function createAgentIntakeResponse(input: {
   draft: AgentDraft;
   existingPlans: ExistingPlan[];
   eligibleOccurrences: ExistingOccurrence[];
+  recentConversation: RecentConversationMessage[];
 }) {
   const provider = process.env.AI_PROVIDER ?? "openai";
 
