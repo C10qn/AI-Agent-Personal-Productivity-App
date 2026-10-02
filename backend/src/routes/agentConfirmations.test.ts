@@ -44,4 +44,22 @@ describe("recurring plan confirmation", () => {
       }).success,
     ).toBe(false);
   });
+
+  it("normalizes date-only values from guided intake into Malaysia timestamps", () => {
+    const result = recurringPlanConfirmationSchema.safeParse({
+      confirmed: true,
+      draft: {
+        ...paymentDraft,
+        startsAt: "2026-11-01",
+        endsAt: "2028-11-01",
+        dueDay: 5,
+      },
+    });
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.draft.startsAt).toBe("2026-11-01T00:00:00+08:00");
+      expect(result.data.draft.endsAt).toBe("2028-11-01T00:00:00+08:00");
+    }
+  });
 });

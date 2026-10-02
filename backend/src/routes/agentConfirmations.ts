@@ -8,6 +8,12 @@ import {
   requireAuthenticatedUser,
 } from "../middleware/requireAuthenticatedUser.js";
 
+const agentDateTimeSchema = z
+  .string()
+  .trim()
+  .transform((value) => (/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00+08:00` : value))
+  .pipe(z.string().datetime({ offset: true }));
+
 export const recurringPlanConfirmationSchema = z
   .object({
     confirmed: z.literal(true),
@@ -17,8 +23,9 @@ export const recurringPlanConfirmationSchema = z
       amount: z.number().positive().nullable(),
       currency: z.string().trim().length(3).toUpperCase().nullable(),
       frequency: z.enum(["daily", "weekly", "monthly", "yearly", "custom"]),
-      startsAt: z.string().datetime({ offset: true }),
-      endsAt: z.string().datetime({ offset: true }).nullable(),
+      startsAt: agentDateTimeSchema,
+      endsAt: agentDateTimeSchema.nullable(),
+      dueDay: z.number().int().min(1).max(31).nullable().default(null),
       reminderOffsets: z.array(z.number().int().nonnegative()).max(10).default([7, 1]),
       calendarSyncEnabled: z.boolean().nullable().default(false),
     }),
@@ -126,6 +133,7 @@ agentConfirmationsRouter.post(
         interval_count: 1,
         starts_at: draft.startsAt,
         ends_at: draft.endsAt,
+        due_day: draft.dueDay,
         timezone: "Asia/Kuala_Lumpur",
         reminder_offsets: draft.reminderOffsets,
         calendar_sync_enabled: draft.calendarSyncEnabled,

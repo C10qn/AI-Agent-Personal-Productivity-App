@@ -41,6 +41,16 @@ type Message = { id: string; role: "user" | "agent"; text: string };
 
 const isAgentDemoMode = process.env.EXPO_PUBLIC_AGENT_DEMO_MODE === "true";
 
+function formatDraftDate(value: string | null) {
+  if (!value) return "Not set";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString("en-MY", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [message, setMessage] = useState("");
@@ -162,13 +172,25 @@ export default function App() {
             </View>
           )}
           {agentResponse?.action === "propose_recurring_plan" &&
-            (isAgentDemoMode ? (
-              <Text style={styles.demoMessage}>Agent test mode: saving is disabled.</Text>
-            ) : (
-              <Pressable disabled={loading} onPress={confirmPlan} style={styles.confirmButton}>
-                <Text style={styles.primaryButtonText}>Confirm and save plan</Text>
-              </Pressable>
-            ))}
+            (<>
+              <View style={styles.planReviewCard}>
+                <Text style={styles.planReviewTitle}>Review recurring plan</Text>
+                <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>Name</Text><Text style={styles.planReviewValue}>{draft.title ?? "Not set"}</Text></View>
+                <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>Type</Text><Text style={styles.planReviewValue}>{draft.planType ?? "Not set"}</Text></View>
+                {draft.planType === "payment" && <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>Amount</Text><Text style={styles.planReviewValue}>{draft.amount && draft.currency ? `${draft.currency} ${draft.amount}` : "Not set"}</Text></View>}
+                <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>Repeats</Text><Text style={styles.planReviewValue}>{draft.frequency ?? "Not set"}</Text></View>
+                {draft.dueDay && <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>Due day</Text><Text style={styles.planReviewValue}>Day {draft.dueDay} of each month</Text></View>}
+                <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>Starts</Text><Text style={styles.planReviewValue}>{formatDraftDate(draft.startsAt)}</Text></View>
+                <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>Ends</Text><Text style={styles.planReviewValue}>{formatDraftDate(draft.endsAt)}</Text></View>
+              </View>
+              {isAgentDemoMode ? (
+                <Text style={styles.demoMessage}>Agent test mode: saving is disabled.</Text>
+              ) : (
+                <Pressable disabled={loading} onPress={confirmPlan} style={styles.confirmButton}>
+                  <Text style={styles.primaryButtonText}>Confirm and save plan</Text>
+                </Pressable>
+              )}
+            </>)}
           {agentResponse?.action === "propose_defer_occurrence" &&
             (isAgentDemoMode ? (
               <Text style={styles.demoMessage}>Agent test mode: deferring is disabled.</Text>
@@ -203,6 +225,11 @@ const styles = StyleSheet.create({
   demoMessage: { color: "#65708a", fontSize: 14, lineHeight: 20, padding: 12 },
   options: { flexDirection: "row", flexWrap: "wrap", gap: 8 }, optionButton: { backgroundColor: "#e9ebff", borderRadius: 20, paddingHorizontal: 14, paddingVertical: 10 }, optionText: { color: "#3647ad", fontWeight: "700" },
   errorText: { backgroundColor: "#fff0f0", borderRadius: 10, color: "#a12929", lineHeight: 21, padding: 13 },
+  planReviewCard: { backgroundColor: "#ffffff", borderColor: "#d8dcec", borderRadius: 12, borderWidth: 1, gap: 9, padding: 16 },
+  planReviewTitle: { color: "#19213f", fontSize: 17, fontWeight: "800", marginBottom: 3 },
+  planReviewRow: { flexDirection: "row", gap: 16, justifyContent: "space-between" },
+  planReviewLabel: { color: "#65708a", flex: 1, fontSize: 14 },
+  planReviewValue: { color: "#28324b", flex: 1.4, fontSize: 14, fontWeight: "700", textAlign: "right" },
   confirmButton: { alignItems: "center", backgroundColor: "#269b70", borderRadius: 12, marginTop: 4, padding: 16 },
   composer: { alignItems: "flex-end", backgroundColor: "#ffffff", borderTopColor: "#e6e8f0", borderTopWidth: 1, flexDirection: "row", gap: 10, padding: 12 },
   composerInput: { backgroundColor: "#f2f3f8", borderRadius: 12, flex: 1, fontSize: 16, maxHeight: 100, minHeight: 50, padding: 13 },
