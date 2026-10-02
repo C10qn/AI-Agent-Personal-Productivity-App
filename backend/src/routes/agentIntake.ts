@@ -6,6 +6,7 @@ import {
   createAgentIntakeResponse,
   emptyAgentDraft,
 } from "../lib/agentIntake.js";
+import { storeShortLivedConversation } from "./agentMessages.js";
 import { createSupabaseClient } from "../lib/supabase.js";
 import {
   type AuthenticatedRequest,
@@ -125,6 +126,18 @@ agentIntakeRouter.post("/", (request, response, next) => {
       existingPlans,
       eligibleOccurrences,
     });
+
+    if (!isAgentDemoMode()) {
+      const authenticatedRequest = request as AuthenticatedRequest;
+      try {
+        await storeShortLivedConversation(authenticatedRequest.auth.accessToken, authenticatedRequest.auth.userId, [
+          { role: "user", content: parsed.data.message },
+          { role: "agent", content: agentResponse.question },
+        ]);
+      } catch {
+        // History is a convenience only. It must never prevent a valid agent response.
+      }
+    }
 
     response.json(agentResponse);
   } catch (error) {

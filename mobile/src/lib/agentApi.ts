@@ -21,6 +21,13 @@ export type AgentResponse = {
   draft: AgentDraft;
 };
 
+export type ConversationMessage = {
+  id: string;
+  role: "user" | "agent";
+  content: string;
+  created_at: string;
+};
+
 const apiBaseUrl = process.env.EXPO_PUBLIC_API_BASE_URL?.replace(/\/$/, "");
 
 function requireApiBaseUrl() {
@@ -60,6 +67,19 @@ async function request(path: string, accessToken: string, body: object) {
   } finally {
     clearTimeout(timeoutId);
   }
+}
+
+export async function loadConversationMessages(accessToken: string) {
+  const response = await fetch(`${requireApiBaseUrl()}/api/v1/agent/messages`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  const payload = (await response.json()) as { messages?: ConversationMessage[]; message?: string };
+
+  if (!response.ok) {
+    throw new Error(payload.message ?? "Conversation history could not be loaded.");
+  }
+
+  return payload.messages ?? [];
 }
 
 export async function askAgent(accessToken: string, message: string, draft: AgentDraft) {

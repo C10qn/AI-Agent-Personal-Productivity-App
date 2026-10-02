@@ -17,6 +17,7 @@ import {
   askAgent,
   confirmOccurrenceDeferral,
   confirmRecurringPlan,
+  loadConversationMessages,
   type AgentDraft,
   type AgentResponse,
 } from "./src/lib/agentApi";
@@ -36,7 +37,7 @@ const emptyDraft: AgentDraft = {
   calendarSyncEnabled: null,
 };
 
-type Message = { role: "user" | "agent"; text: string };
+type Message = { id: string; role: "user" | "agent"; text: string };
 
 const isAgentDemoMode = process.env.EXPO_PUBLIC_AGENT_DEMO_MODE === "true";
 
@@ -57,19 +58,35 @@ export default function App() {
     return () => listener.subscription.unsubscribe();
   }, []);
 
+  useEffect(() => {
+    if (!session || isAgentDemoMode) return;
+
+    loadConversationMessages(session.access_token)
+      .then((storedMessages) => {
+        setMessages(storedMessages.map((storedMessage) => ({
+          id: storedMessage.id,
+          role: storedMessage.role,
+          text: storedMessage.content,
+        })));
+      })
+      .catch(() => {
+        // A conversation-history failure must not prevent the agent from working.
+      });
+  }, [session]);
+
   async function sendToAgent(text: string) {
     const trimmedMessage = text.trim();
     if (!trimmedMessage || !session) return;
 
     setLoading(true);
     setErrorMessage(null);
-    setMessages((current) => [...current, { role: "user", text: trimmedMessage }]);
+    setMessages((current) => [...current, { id: `local-user-${Date.now()}`, role: "user", text: trimmedMessage }]);
     setMessage("");
     try {
       const response = await askAgent(session.access_token, trimmedMessage, draft);
       setDraft(response.draft);
       setAgentResponse(response);
-      setMessages((current) => [...current, { role: "agent", text: response.question }]);
+      setMessages((current) => [...current, { id: `local-agent-${Date.now()}`, role: "agent", text: response.question }]);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "The agent could not respond. Please try again.");
     } finally {
@@ -83,7 +100,7 @@ export default function App() {
     setErrorMessage(null);
     try {
       await confirmRecurringPlan(session.access_token, draft);
-      setMessages((current) => [...current, { role: "agent", text: "Your recurring plan has been saved." }]);
+      setMessages((current) => [...current, { id: `local-agent-${Date.now()}`, role: "agent", text: "Your recurring plan has been saved." }]);
       setDraft(emptyDraft);
       setAgentResponse(null);
     } catch (error) {
@@ -99,7 +116,7 @@ export default function App() {
     setErrorMessage(null);
     try {
       await confirmOccurrenceDeferral(session.access_token, agentResponse.occurrenceId);
-      setMessages((current) => [...current, { role: "agent", text: "Done. I moved this occurrence to tomorrow." }]);
+      setMessages((current) => [...current, { id: `local-agent-${Date.now()}`, role: "agent", text: "Done. I moved this occurrence to tomorrow." }]);
       setAgentResponse(null);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "The occurrence could not be deferred. Please try again.");
@@ -124,8 +141,8 @@ export default function App() {
         </View>
         <ScrollView contentContainerStyle={styles.messages}>
           {messages.length === 0 && <Text style={styles.hint}>Try: “I need to pay rent for the next two years.”</Text>}
-          {messages.map((item, index) => (
-            <View key={`${item.role}-${index}`} style={[styles.bubble, item.role === "user" ? styles.userBubble : styles.agentBubble]}>
+          {messages.map((item) => (
+            <View key={item.id} style={[styles.bubble, item.role === "user" ? styles.userBubble : styles.agentBubble]}>
               <Text style={item.role === "user" ? styles.userText : styles.agentText}>{item.text}</Text>
             </View>
           ))}
