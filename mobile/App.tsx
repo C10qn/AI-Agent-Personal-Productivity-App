@@ -13,7 +13,13 @@ import {
 } from "react-native";
 import type { Session } from "@supabase/supabase-js";
 
-import { askAgent, confirmRecurringPlan, type AgentDraft, type AgentResponse } from "./src/lib/agentApi";
+import {
+  askAgent,
+  confirmOccurrenceDeferral,
+  confirmRecurringPlan,
+  type AgentDraft,
+  type AgentResponse,
+} from "./src/lib/agentApi";
 import { supabase } from "./src/lib/supabase";
 import { AuthScreen } from "./src/screens/AuthScreen";
 
@@ -87,6 +93,21 @@ export default function App() {
     }
   }
 
+  async function confirmDeferral() {
+    if (!session || !agentResponse?.occurrenceId) return;
+    setLoading(true);
+    setErrorMessage(null);
+    try {
+      await confirmOccurrenceDeferral(session.access_token, agentResponse.occurrenceId);
+      setMessages((current) => [...current, { role: "agent", text: "Done. I moved this occurrence to tomorrow." }]);
+      setAgentResponse(null);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "The occurrence could not be deferred. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   if (!session) {
     return <AuthScreen />;
   }
@@ -129,6 +150,14 @@ export default function App() {
             ) : (
               <Pressable disabled={loading} onPress={confirmPlan} style={styles.confirmButton}>
                 <Text style={styles.primaryButtonText}>Confirm and save plan</Text>
+              </Pressable>
+            ))}
+          {agentResponse?.action === "propose_defer_occurrence" &&
+            (isAgentDemoMode ? (
+              <Text style={styles.demoMessage}>Agent test mode: deferring is disabled.</Text>
+            ) : (
+              <Pressable disabled={loading || !agentResponse.occurrenceId} onPress={confirmDeferral} style={styles.confirmButton}>
+                <Text style={styles.primaryButtonText}>Confirm and move to tomorrow</Text>
               </Pressable>
             ))}
           {errorMessage && <Text style={styles.errorText}>{errorMessage}</Text>}

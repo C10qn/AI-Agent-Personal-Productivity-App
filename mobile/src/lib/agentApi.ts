@@ -12,11 +12,12 @@ export type AgentDraft = {
 };
 
 export type AgentResponse = {
-  action: "ask_question" | "propose_recurring_plan" | "cannot_help";
+  action: "ask_question" | "propose_recurring_plan" | "propose_defer_occurrence" | "cannot_help";
   question: string;
   field: string | null;
   options: Array<{ label: string; value: string }>;
   allowFreeText: boolean;
+  occurrenceId: string | null;
   draft: AgentDraft;
 };
 
@@ -69,5 +70,12 @@ export async function confirmRecurringPlan(accessToken: string, draft: AgentDraf
   return request("/api/v1/agent/confirmations/recurring-plan", accessToken, {
     confirmed: true,
     draft,
+  });
+}
+
+export async function confirmOccurrenceDeferral(accessToken: string, occurrenceId: string) {
+  return request("/api/v1/agent/confirmations/defer-occurrence", accessToken, {
+    confirmed: true,
+    occurrenceId,
   });
 }

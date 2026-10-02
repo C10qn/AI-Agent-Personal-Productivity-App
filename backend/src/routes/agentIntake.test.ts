@@ -17,6 +17,7 @@ describe("agent intake response", () => {
         { label: "Other", value: "other" },
       ],
       allowFreeText: true,
+      occurrenceId: null,
       draft: { ...emptyAgentDraft, title: "Rent", planType: "payment" },
     });
 
@@ -30,9 +31,24 @@ describe("agent intake response", () => {
       field: "frequency",
       options: [{ label: "Monthly" }],
       allowFreeText: true,
+      occurrenceId: null,
       draft: emptyAgentDraft,
     });
 
     expect(result.success).toBe(false);
+  });
+
+  it("accepts a confirmed deferral proposal for one occurrence", () => {
+    const result = agentIntakeOutputSchema.safeParse({
+      action: "propose_defer_occurrence",
+      question: "Defer your rent payment to tomorrow?",
+      field: null,
+      options: [],
+      allowFreeText: false,
+      occurrenceId: "123e4567-e89b-12d3-a456-426614174000",
+      draft: emptyAgentDraft,
+    });
+
+    expect(result.success).toBe(true);
   });
 });

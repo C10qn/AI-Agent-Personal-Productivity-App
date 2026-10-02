@@ -43,6 +43,61 @@ export const recurringPlanConfirmationSchema = z
 
 export const agentConfirmationsRouter = Router();
 
+const deferOccurrenceConfirmationSchema = z.object({
+  confirmed: z.literal(true),
+  occurrenceId: z.string().uuid(),
+});
+
+agentConfirmationsRouter.post(
+  "/defer-occurrence",
+  requireAuthenticatedUser,
+  async (request, response) => {
+    const parsed = deferOccurrenceConfirmationSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      response.status(400).json({ message: "The occurrence deferral confirmation is invalid." });
+      return;
+    }
+
+    const authenticatedRequest = request as AuthenticatedRequest;
+    const { data: occurrence, error: occurrenceError } = await createSupabaseClient(
+      authenticatedRequest.auth.accessToken,
+    )
+      .from("plan_occurrences")
+      .select("id, effective_for, status")
+      .eq("id", parsed.data.occurrenceId)
+      .eq("user_id", authenticatedRequest.auth.userId)
+      .in("status", ["scheduled", "due"])
+      .maybeSingle();
+
+    if (occurrenceError) {
+      response.status(500).json({ message: "The occurrence could not be loaded." });
+      return;
+    }
+    if (!occurrence) {
+      response.status(404).json({ message: "The occurrence is no longer available to defer." });
+      return;
+    }
+
+    const deferredTo = new Date(occurrence.effective_for);
+    deferredTo.setUTCDate(deferredTo.getUTCDate() + 1);
+    const { data, error } = await createSupabaseClient(authenticatedRequest.auth.accessToken)
+      .from("plan_occurrences")
+      .update({ status: "deferred", effective_for: deferredTo.toISOString() })
+      .eq("id", occurrence.id)
+      .eq("user_id", authenticatedRequest.auth.userId)
+      .select()
+      .single();
+
+    if (error) {
+      response.status(500).json({ message: "The occurrence could not be deferred." });
+      return;
+    }
+
+    response.json({ occurrence: data });
+  },
+);
+
 agentConfirmationsRouter.post(
   "/recurring-plan",
   requireAuthenticatedUser,

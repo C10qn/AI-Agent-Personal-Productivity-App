@@ -42,6 +42,7 @@ agentIntakeRouter.post("/", (request, response, next) => {
   }
 
   let existingPlans: Array<{
+    id: string;
     title: string;
     plan_type: string;
     frequency: string;
@@ -50,6 +51,14 @@ agentIntakeRouter.post("/", (request, response, next) => {
     amount: number | string | null;
     currency: string | null;
   }> = [];
+  let eligibleOccurrences: Array<{
+    id: string;
+    title: string;
+    planType: string;
+    scheduledFor: string;
+    effectiveFor: string;
+    status: string;
+  }> = [];
 
   if (!isAgentDemoMode()) {
     const authenticatedRequest = request as AuthenticatedRequest;
@@ -57,7 +66,7 @@ agentIntakeRouter.post("/", (request, response, next) => {
       authenticatedRequest.auth.accessToken,
     )
       .from("recurring_plans")
-      .select("title, plan_type, frequency, starts_at, ends_at, amount, currency")
+      .select("id, title, plan_type, frequency, starts_at, ends_at, amount, currency")
       .eq("user_id", authenticatedRequest.auth.userId)
       .in("status", ["active", "paused"])
       .order("starts_at", { ascending: false })
@@ -69,6 +78,44 @@ agentIntakeRouter.post("/", (request, response, next) => {
     }
 
     existingPlans = data ?? [];
+
+    // Use a 48-hour window so a user's local "today" is included even when
+    // their plan is stored at midnight in a non-UTC timezone.
+    const now = new Date();
+    const occurrenceWindowStart = new Date(now);
+    occurrenceWindowStart.setUTCDate(occurrenceWindowStart.getUTCDate() - 1);
+    const occurrenceWindowEnd = new Date(now);
+    occurrenceWindowEnd.setUTCDate(occurrenceWindowEnd.getUTCDate() + 1);
+    const plansById = new Map(existingPlans.map((plan) => [plan.id, plan]));
+    const { data: occurrences, error: occurrencesError } = await createSupabaseClient(
+      authenticatedRequest.auth.accessToken,
+    )
+      .from("plan_occurrences")
+      .select("id, plan_id, scheduled_for, effective_for, status")
+      .eq("user_id", authenticatedRequest.auth.userId)
+      .in("status", ["scheduled", "due"])
+      .gte("effective_for", occurrenceWindowStart.toISOString())
+      .lt("effective_for", occurrenceWindowEnd.toISOString())
+      .order("effective_for", { ascending: true });
+
+    if (occurrencesError) {
+      response.status(500).json({ message: "Eligible plan occurrences could not be loaded." });
+      return;
+    }
+
+    eligibleOccurrences = (occurrences ?? []).flatMap((occurrence) => {
+      const plan = plansById.get(occurrence.plan_id);
+      return plan
+        ? [{
+            id: occurrence.id,
+            title: plan.title,
+            planType: plan.plan_type,
+            scheduledFor: occurrence.scheduled_for,
+            effectiveFor: occurrence.effective_for,
+            status: occurrence.status,
+          }]
+        : [];
+    });
   }
 
   try {
@@ -76,6 +123,7 @@ agentIntakeRouter.post("/", (request, response, next) => {
       message: parsed.data.message,
       draft: parsed.data.draft ?? emptyAgentDraft,
       existingPlans,
+      eligibleOccurrences,
     });
 
     response.json(agentResponse);

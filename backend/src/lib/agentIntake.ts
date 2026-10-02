@@ -34,7 +34,12 @@ const agentOptionSchema = z.object({
 });
 
 export const agentIntakeOutputSchema = z.object({
-  action: z.enum(["ask_question", "propose_recurring_plan", "cannot_help"]),
+  action: z.enum([
+    "ask_question",
+    "propose_recurring_plan",
+    "propose_defer_occurrence",
+    "cannot_help",
+  ]),
   question: z.string().min(1).max(500),
   field: z
     .enum([
@@ -52,6 +57,7 @@ export const agentIntakeOutputSchema = z.object({
     .nullable(),
   options: z.array(agentOptionSchema).max(4),
   allowFreeText: z.boolean(),
+  occurrenceId: z.string().uuid().nullable().default(null),
   draft: agentDraftSchema,
 });
 
@@ -59,6 +65,7 @@ export type AgentDraft = z.infer<typeof agentDraftSchema>;
 export type AgentIntakeOutput = z.infer<typeof agentIntakeOutputSchema>;
 
 type ExistingPlan = {
+  id: string;
   title: string;
   plan_type: string;
   frequency: string;
@@ -68,6 +75,15 @@ type ExistingPlan = {
   currency: string | null;
 };
 
+type ExistingOccurrence = {
+  id: string;
+  title: string;
+  planType: string;
+  scheduledFor: string;
+  effectiveFor: string;
+  status: string;
+};
+
 const responseFormat = {
   type: "json_schema",
   name: "agent_intake_response",
@@ -75,7 +91,7 @@ const responseFormat = {
   schema: {
     type: "object",
     additionalProperties: false,
-    required: ["action", "question", "field", "options", "allowFreeText", "draft"],
+    required: ["action", "question", "field", "options", "allowFreeText", "occurrenceId", "draft"],
     properties: {
       action: {
         type: "string",
@@ -116,6 +132,7 @@ const responseFormat = {
         },
       },
       allowFreeText: { type: "boolean" },
+      occurrenceId: { type: ["string", "null"] },
       draft: {
         type: "object",
         additionalProperties: false,
@@ -154,19 +171,21 @@ const responseFormat = {
 } as const;
 
 const agentInstructions = `You are the guided intake agent for a personal productivity app.
-Your only job in this request is to help create one recurring payment or activity.
-Use the supplied draft and existing plans as the source of truth; do not invent facts.
+Your job is to help create a recurring payment or activity, or safely defer one due payment to tomorrow.
+Use the supplied draft, existing plans, and eligible occurrences as the source of truth; do not invent facts.
 Ask for one missing essential field at a time. For common choices, include 2 to 4 useful options and always allow free text.
 For a recurring payment, collect title, amount, currency, frequency, start date, due day when relevant, and end date or duration.
 For an activity, collect title, frequency, start date, and a reminder preference.
 When all essential details are known, return propose_recurring_plan and a concise confirmation question. Never claim that anything has been saved.
-If the request is outside these two intents, return cannot_help with an explanation.`;
+For a request such as "I forgot to pay today", identify the one matching eligible payment occurrence. If there is more than one plausible match, ask the user which one. When one match is clear, return propose_defer_occurrence, set occurrenceId to its supplied ID, and ask for confirmation. Never claim that anything has been saved or deferred.
+If the request is outside these intents, return cannot_help with an explanation.`;
 
 const openRouterOutputInstructions = `Return only one JSON object. Do not include a JSON schema, Markdown, or explanatory text outside the object.
-The object must have exactly these keys: action, question, field, options, allowFreeText, draft.
-action must be ask_question, propose_recurring_plan, or cannot_help.
+The object must have exactly these keys: action, question, field, options, allowFreeText, occurrenceId, draft.
+action must be ask_question, propose_recurring_plan, propose_defer_occurrence, or cannot_help.
 field must be title, planType, amount, currency, frequency, startsAt, endsAt, dueDay, reminderOffsets, calendarSyncEnabled, or null.
 options is an array of zero to four objects, each with a label and value string.
+occurrenceId must be an eligible occurrence ID when action is propose_defer_occurrence; otherwise it must be null.
 draft must have exactly these keys: title, planType, amount, currency, frequency, startsAt, endsAt, dueDay, reminderOffsets, calendarSyncEnabled.
 draft.planType must be payment, activity, or null. draft.frequency must be daily, weekly, monthly, yearly, custom, or null.
 draft.amount must be a positive number or null. draft.currency must be a three-letter currency code or null.
@@ -201,11 +220,14 @@ function buildAgentInput(input: {
   message: string;
   draft: AgentDraft;
   existingPlans: ExistingPlan[];
+  eligibleOccurrences: ExistingOccurrence[];
 }) {
   return JSON.stringify({
+    currentTime: new Date().toISOString(),
     userMessage: input.message,
     currentDraft: input.draft,
     existingRecurringPlans: input.existingPlans,
+    eligibleOccurrences: input.eligibleOccurrences,
   });
 }
 
@@ -213,6 +235,7 @@ async function createOpenAiResponse(input: {
   message: string;
   draft: AgentDraft;
   existingPlans: ExistingPlan[];
+  eligibleOccurrences: ExistingOccurrence[];
 }) {
   const apiKey = process.env.OPENAI_API_KEY;
 
@@ -247,6 +270,7 @@ async function createOpenRouterResponse(input: {
   message: string;
   draft: AgentDraft;
   existingPlans: ExistingPlan[];
+  eligibleOccurrences: ExistingOccurrence[];
 }) {
   const apiKey = process.env.OPENROUTER_API_KEY;
 
@@ -294,6 +318,7 @@ export async function createAgentIntakeResponse(input: {
   message: string;
   draft: AgentDraft;
   existingPlans: ExistingPlan[];
+  eligibleOccurrences: ExistingOccurrence[];
 }) {
   const provider = process.env.AI_PROVIDER ?? "openai";
 
