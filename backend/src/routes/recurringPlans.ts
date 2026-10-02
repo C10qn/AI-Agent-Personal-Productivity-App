@@ -40,7 +40,42 @@ export const recurringPlanInputSchema = z
     }
   });
 
+export const recurringPlanListQuerySchema = z.object({
+  status: z.enum(["active", "paused", "completed", "cancelled"]).optional(),
+});
+
 export const recurringPlansRouter = Router();
+
+recurringPlansRouter.get("/", requireAuthenticatedUser, async (request, response) => {
+  const parsed = recurringPlanListQuerySchema.safeParse(request.query);
+
+  if (!parsed.success) {
+    response.status(400).json({ message: "The recurring plan filter is invalid." });
+    return;
+  }
+
+  const authenticatedRequest = request as AuthenticatedRequest;
+  let query = createSupabaseClient(authenticatedRequest.auth.accessToken)
+    .from("recurring_plans")
+    .select(
+      "id, title, plan_type, amount, currency, frequency, starts_at, ends_at, status, calendar_sync_enabled, created_at",
+    )
+    .eq("user_id", authenticatedRequest.auth.userId)
+    .order("starts_at", { ascending: true });
+
+  if (parsed.data.status) {
+    query = query.eq("status", parsed.data.status);
+  }
+
+  const { data, error } = await query;
+
+  if (error) {
+    response.status(500).json({ message: "Recurring plans could not be loaded." });
+    return;
+  }
+
+  response.json({ plans: data ?? [] });
+});
 
 recurringPlansRouter.post("/", requireAuthenticatedUser, async (request, response) => {
   const parsed = recurringPlanInputSchema.safeParse(request.body);

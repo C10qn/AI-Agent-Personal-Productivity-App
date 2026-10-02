@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { extractBearerToken } from "../middleware/requireAuthenticatedUser.js";
-import { recurringPlanInputSchema } from "./recurringPlans.js";
+import { recurringPlanInputSchema, recurringPlanListQuerySchema } from "./recurringPlans.js";
 
 describe("recurring plan input", () => {
   it("accepts a complete payment plan", () => {
@@ -31,6 +31,13 @@ describe("recurring plan input", () => {
     });
 
     expect(result.success).toBe(false);
+  });
+});
+
+describe("recurring plan list filter", () => {
+  it("accepts an active-plan filter and rejects unknown statuses", () => {
+    expect(recurringPlanListQuerySchema.safeParse({ status: "active" }).success).toBe(true);
+    expect(recurringPlanListQuerySchema.safeParse({ status: "overdue" }).success).toBe(false);
   });
 });
 
