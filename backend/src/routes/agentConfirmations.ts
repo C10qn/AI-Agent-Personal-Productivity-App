@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 
+import { buildUpcomingOccurrenceDates } from "../lib/planOccurrences.js";
 import { createSupabaseClient } from "../lib/supabase.js";
 import {
   type AuthenticatedRequest,
@@ -82,6 +83,34 @@ agentConfirmationsRouter.post(
       return;
     }
 
-    response.status(201).json({ plan: data });
+    const occurrenceDates = buildUpcomingOccurrenceDates({
+      startsAt: draft.startsAt,
+      endsAt: draft.endsAt,
+      frequency: draft.frequency,
+      intervalCount: 1,
+    });
+
+    if (occurrenceDates.length > 0) {
+      const { error: occurrencesError } = await createSupabaseClient(authenticatedRequest.auth.accessToken)
+        .from("plan_occurrences")
+        .insert(
+          occurrenceDates.map((scheduledFor) => ({
+            plan_id: data.id,
+            user_id: authenticatedRequest.auth.userId,
+            scheduled_for: scheduledFor,
+            effective_for: scheduledFor,
+            status: "scheduled",
+          })),
+        );
+
+      if (occurrencesError) {
+        response.status(500).json({
+          message: "The recurring plan was saved, but its upcoming occurrences could not be created.",
+        });
+        return;
+      }
+    }
+
+    response.status(201).json({ plan: data, occurrenceCount: occurrenceDates.length });
   },
 );
