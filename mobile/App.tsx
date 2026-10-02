@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -41,6 +40,7 @@ export default function App() {
   const [draft, setDraft] = useState<AgentDraft>(emptyDraft);
   const [agentResponse, setAgentResponse] = useState<AgentResponse | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [authMessage, setAuthMessage] = useState<{ type: "error" | "success"; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -52,21 +52,50 @@ export default function App() {
   }, []);
 
   async function signIn() {
+    const normalizedEmail = email.trim();
+    if (!normalizedEmail || !password) {
+      setAuthMessage({ type: "error", text: "Enter both your email address and password." });
+      return;
+    }
+
     setLoading(true);
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    setLoading(false);
-    if (error) Alert.alert("Sign-in failed", error.message);
+    setAuthMessage(null);
+    try {
+      const { error } = await supabase.auth.signInWithPassword({ email: normalizedEmail, password });
+      if (error) {
+        setAuthMessage({ type: "error", text: error.message });
+      }
+    } finally {
+      setLoading(false);
+    }
   }
 
   async function signUp() {
-    setLoading(true);
-    const { error } = await supabase.auth.signUp({ email, password });
-    setLoading(false);
-    if (error) {
-      Alert.alert("Sign-up failed", error.message);
+    const normalizedEmail = email.trim();
+    if (!normalizedEmail || !password) {
+      setAuthMessage({ type: "error", text: "Enter both your email address and password." });
       return;
     }
-    Alert.alert("Check your email", "Confirm your account, then sign in.");
+    if (password.length < 6) {
+      setAuthMessage({ type: "error", text: "Use a password with at least 6 characters." });
+      return;
+    }
+
+    setLoading(true);
+    setAuthMessage(null);
+    try {
+      const { error } = await supabase.auth.signUp({ email: normalizedEmail, password });
+      if (error) {
+        setAuthMessage({ type: "error", text: error.message });
+        return;
+      }
+      setAuthMessage({
+        type: "success",
+        text: "Account created. Check your email to confirm it, then sign in.",
+      });
+    } finally {
+      setLoading(false);
+    }
   }
 
   async function sendToAgent(text: string) {
@@ -112,14 +141,19 @@ export default function App() {
           <Text style={styles.eyebrow}>AI AGENT PRODUCTIVITY</Text>
           <Text style={styles.title}>Welcome</Text>
           <Text style={styles.subtitle}>Sign in to test your private productivity agent.</Text>
-          <TextInput autoCapitalize="none" keyboardType="email-address" onChangeText={setEmail} placeholder="Email" style={styles.input} value={email} />
-          <TextInput autoCapitalize="none" onChangeText={setPassword} placeholder="Password" secureTextEntry style={styles.input} value={password} />
+          <TextInput autoCapitalize="none" editable={!loading} keyboardType="email-address" onChangeText={setEmail} placeholder="Email" style={styles.input} value={email} />
+          <TextInput autoCapitalize="none" editable={!loading} onChangeText={setPassword} placeholder="Password" secureTextEntry style={styles.input} value={password} />
           <Pressable disabled={loading} onPress={signIn} style={styles.primaryButton}>
-            <Text style={styles.primaryButtonText}>Sign in</Text>
+            {loading ? <ActivityIndicator color="#ffffff" /> : <Text style={styles.primaryButtonText}>Sign in</Text>}
           </Pressable>
           <Pressable disabled={loading} onPress={signUp} style={styles.secondaryButton}>
-            <Text style={styles.secondaryButtonText}>Create account</Text>
+            <Text style={styles.secondaryButtonText}>{loading ? "Please wait…" : "Create account"}</Text>
           </Pressable>
+          {authMessage && (
+            <Text style={authMessage.type === "error" ? styles.errorText : styles.successText}>
+              {authMessage.text}
+            </Text>
+          )}
         </View>
       </SafeAreaView>
     );
@@ -186,6 +220,7 @@ const styles = StyleSheet.create({
   userText: { color: "#ffffff", fontSize: 16, lineHeight: 22 }, agentText: { color: "#28324b", fontSize: 16, lineHeight: 22 },
   options: { flexDirection: "row", flexWrap: "wrap", gap: 8 }, optionButton: { backgroundColor: "#e9ebff", borderRadius: 20, paddingHorizontal: 14, paddingVertical: 10 }, optionText: { color: "#3647ad", fontWeight: "700" },
   errorText: { backgroundColor: "#fff0f0", borderRadius: 10, color: "#a12929", lineHeight: 21, padding: 13 },
+  successText: { backgroundColor: "#e7f8ee", borderRadius: 10, color: "#17724d", lineHeight: 21, marginTop: 12, padding: 13 },
   confirmButton: { alignItems: "center", backgroundColor: "#269b70", borderRadius: 12, marginTop: 4, padding: 16 },
   composer: { alignItems: "flex-end", backgroundColor: "#ffffff", borderTopColor: "#e6e8f0", borderTopWidth: 1, flexDirection: "row", gap: 10, padding: 12 },
   composerInput: { backgroundColor: "#f2f3f8", borderRadius: 12, flex: 1, fontSize: 16, maxHeight: 100, minHeight: 50, padding: 13 },
