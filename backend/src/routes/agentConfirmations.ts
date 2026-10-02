@@ -14,6 +14,46 @@ const agentDateTimeSchema = z
   .transform((value) => (/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00+08:00` : value))
   .pipe(z.string().datetime({ offset: true }));
 
+export function firstOccurrenceForDueDay(
+  startsAt: string,
+  frequency: "daily" | "weekly" | "monthly" | "yearly" | "custom",
+  dueDay: number | null,
+) {
+  if (!dueDay || (frequency !== "monthly" && frequency !== "yearly")) {
+    return startsAt;
+  }
+
+  const dateParts = startsAt.match(/^(\d{4})-(\d{2})-\d{2}T(\d{2}:\d{2}:\d{2})([+-]\d{2}:\d{2}|Z)$/);
+  if (!dateParts) return startsAt;
+
+  const [, year, month, time, offset] = dateParts;
+  const buildCandidate = (candidateYear: number, candidateMonth: number) => {
+    const lastDay = new Date(Date.UTC(candidateYear, candidateMonth, 0)).getUTCDate();
+    const day = String(Math.min(dueDay, lastDay)).padStart(2, "0");
+    return new Date(`${candidateYear}-${String(candidateMonth).padStart(2, "0")}-${day}T${time}${offset}`);
+  };
+
+  const source = new Date(startsAt);
+  let candidateYear = Number(year);
+  let candidateMonth = Number(month);
+  let candidate = buildCandidate(candidateYear, candidateMonth);
+
+  if (candidate < source) {
+    if (frequency === "yearly") {
+      candidateYear += 1;
+    } else {
+      candidateMonth += 1;
+      if (candidateMonth === 13) {
+        candidateMonth = 1;
+        candidateYear += 1;
+      }
+    }
+    candidate = buildCandidate(candidateYear, candidateMonth);
+  }
+
+  return candidate.toISOString();
+}
+
 export const recurringPlanConfirmationSchema = z
   .object({
     confirmed: z.literal(true),
@@ -121,6 +161,11 @@ agentConfirmationsRouter.post(
 
     const authenticatedRequest = request as AuthenticatedRequest;
     const { draft } = parsed.data;
+    const firstOccurrenceAt = firstOccurrenceForDueDay(
+      draft.startsAt,
+      draft.frequency,
+      draft.dueDay,
+    );
     const { data, error } = await createSupabaseClient(authenticatedRequest.auth.accessToken)
       .from("recurring_plans")
       .insert({
@@ -131,7 +176,7 @@ agentConfirmationsRouter.post(
         currency: draft.currency,
         frequency: draft.frequency,
         interval_count: 1,
-        starts_at: draft.startsAt,
+        starts_at: firstOccurrenceAt,
         ends_at: draft.endsAt,
         due_day: draft.dueDay,
         timezone: "Asia/Kuala_Lumpur",
@@ -147,7 +192,7 @@ agentConfirmationsRouter.post(
     }
 
     const occurrenceDates = buildUpcomingOccurrenceDates({
-      startsAt: draft.startsAt,
+      startsAt: firstOccurrenceAt,
       endsAt: draft.endsAt,
       frequency: draft.frequency,
       intervalCount: 1,

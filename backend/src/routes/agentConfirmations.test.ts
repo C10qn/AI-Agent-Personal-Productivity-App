@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { recurringPlanConfirmationSchema } from "./agentConfirmations.js";
+import { firstOccurrenceForDueDay, recurringPlanConfirmationSchema } from "./agentConfirmations.js";
 
 const paymentDraft = {
   title: "Monthly rent",
@@ -61,5 +61,11 @@ describe("recurring plan confirmation", () => {
       expect(result.data.draft.startsAt).toBe("2026-11-01T00:00:00+08:00");
       expect(result.data.draft.endsAt).toBe("2028-11-01T00:00:00+08:00");
     }
+  });
+
+  it("uses the selected monthly due day as the first occurrence", () => {
+    expect(
+      firstOccurrenceForDueDay("2026-11-01T00:00:00+08:00", "monthly", 5),
+    ).toBe("2026-11-04T16:00:00.000Z");
   });
 });
