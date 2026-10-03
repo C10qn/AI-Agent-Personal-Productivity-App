@@ -5,6 +5,8 @@ import {
   agentDraftSchema,
   createAgentIntakeResponse,
   emptyAgentDraft,
+  emptyOneTimeItemDraft,
+  oneTimeItemDraftSchema,
 } from "../lib/agentIntake.js";
 import { storeShortLivedConversation } from "./agentMessages.js";
 import { createSupabaseClient } from "../lib/supabase.js";
@@ -16,6 +18,7 @@ import {
 const agentIntakeRequestSchema = z.object({
   message: z.string().trim().min(1).max(2_000),
   draft: agentDraftSchema.optional(),
+  oneTimeDraft: oneTimeItemDraftSchema.optional(),
 });
 
 export const agentIntakeRouter = Router();
@@ -165,6 +168,7 @@ agentIntakeRouter.post("/", (request, response, next) => {
     const agentResponse = await createAgentIntakeResponse({
       message: parsed.data.message,
       draft: parsed.data.draft ?? emptyAgentDraft,
+      oneTimeDraft: parsed.data.oneTimeDraft ?? emptyOneTimeItemDraft,
       existingPlans,
       eligibleOccurrences,
       recentConversation,

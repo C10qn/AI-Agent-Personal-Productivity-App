@@ -71,8 +71,36 @@ dashboardRouter.get("/", requireAuthenticatedUser, async (request, response) => 
       : [];
   });
 
+  const { data: oneTimeItems, error: oneTimeItemsError } = await client
+    .from("one_time_items")
+    .select("id, title, item_type, scheduled_at, status")
+    .eq("user_id", authenticatedRequest.auth.userId)
+    .eq("status", "scheduled")
+    .gte("scheduled_at", start)
+    .order("scheduled_at", { ascending: true })
+    .limit(100);
+
+  if (oneTimeItemsError) {
+    response.status(500).json({ message: "Dashboard one-time reminders could not be loaded." });
+    return;
+  }
+
+  const oneTimeReminders = (oneTimeItems ?? []).map((item) => ({
+    id: item.id,
+    title: item.title,
+    planType: item.item_type,
+    amount: null,
+    currency: null,
+    dueDay: null,
+    scheduledFor: item.scheduled_at,
+    effectiveFor: item.scheduled_at,
+    status: item.status,
+  }));
+  const allReminders = [...reminders, ...oneTimeReminders]
+    .sort((left, right) => left.effectiveFor.localeCompare(right.effectiveFor));
+
   response.json({
-    today: reminders.filter((reminder) => reminder.effectiveFor < end),
-    upcoming: reminders,
+    today: allReminders.filter((reminder) => reminder.effectiveFor < end),
+    upcoming: allReminders,
   });
 });

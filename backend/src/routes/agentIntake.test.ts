@@ -4,6 +4,7 @@ import {
   agentIntakeOutputSchema,
   buildDeferralSafetyGuidance,
   emptyAgentDraft,
+  emptyOneTimeItemDraft,
 } from "../lib/agentIntake.js";
 
 describe("agent intake response", () => {
@@ -21,6 +22,7 @@ describe("agent intake response", () => {
       occurrenceId: null,
       deferDays: null,
       draft: { ...emptyAgentDraft, title: "Rent", planType: "payment" },
+      oneTimeDraft: emptyOneTimeItemDraft,
     });
 
     expect(result.success).toBe(true);
@@ -36,6 +38,7 @@ describe("agent intake response", () => {
       occurrenceId: null,
       deferDays: null,
       draft: emptyAgentDraft,
+      oneTimeDraft: emptyOneTimeItemDraft,
     });
 
     expect(result.success).toBe(false);
@@ -51,6 +54,7 @@ describe("agent intake response", () => {
       occurrenceId: "123e4567-e89b-12d3-a456-426614174000",
       deferDays: 1,
       draft: emptyAgentDraft,
+      oneTimeDraft: emptyOneTimeItemDraft,
     });
 
     expect(result.success).toBe(true);
@@ -66,6 +70,7 @@ describe("agent intake response", () => {
       occurrenceId: null,
       deferDays: null,
       draft: emptyAgentDraft,
+      oneTimeDraft: emptyOneTimeItemDraft,
     });
 
     expect(result.success).toBe(true);

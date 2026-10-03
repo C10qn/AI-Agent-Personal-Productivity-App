@@ -57,6 +57,55 @@ export const deferOccurrenceConfirmationSchema = z.object({
   deferDays: z.number().int().min(1).max(31),
 });
 
+export const oneTimeItemConfirmationSchema = z.object({
+  confirmed: z.literal(true),
+  draft: z.object({
+    title: z.string().trim().min(1).max(120),
+    itemType: z.enum(["task", "appointment", "payment"]),
+    scheduledAt: agentDateTimeSchema,
+    notes: z.string().trim().max(2_000).nullable().default(null),
+    reminderOffsets: z.array(z.number().int().nonnegative()).max(10).default([0]),
+  }),
+});
+
+agentConfirmationsRouter.post("/one-time-item", requireAuthenticatedUser, async (request, response) => {
+  const parsed = oneTimeItemConfirmationSchema.safeParse(request.body);
+  if (!parsed.success) {
+    response.status(400).json({ message: "The proposed one-time reminder is incomplete or invalid." });
+    return;
+  }
+
+  const authenticatedRequest = request as AuthenticatedRequest;
+  const { draft } = parsed.data;
+  const { data, error } = await createSupabaseClient(authenticatedRequest.auth.accessToken)
+    .from("one_time_items")
+    .insert({
+      user_id: authenticatedRequest.auth.userId,
+      title: draft.title,
+      item_type: draft.itemType,
+      scheduled_at: draft.scheduledAt,
+      notes: draft.notes,
+      reminder_offsets: draft.reminderOffsets,
+    })
+    .select()
+    .single();
+
+  if (error) {
+    response.status(500).json({ message: "The one-time reminder could not be saved." });
+    return;
+  }
+
+  try {
+    await storeShortLivedConversation(authenticatedRequest.auth.accessToken, authenticatedRequest.auth.userId, [
+      { role: "agent", content: "Your one-time reminder has been saved." },
+    ]);
+  } catch {
+    // The saved item is the source of truth; history is only a convenience.
+  }
+
+  response.status(201).json({ item: data });
+});
+
 agentConfirmationsRouter.post(
   "/defer-occurrence",
   requireAuthenticatedUser,

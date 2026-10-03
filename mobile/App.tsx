@@ -16,6 +16,7 @@ import type { Session } from "@supabase/supabase-js";
 import {
   askAgent,
   confirmOccurrenceDeferral,
+  confirmOneTimeItem,
   confirmRecurringPlan,
   loadDashboard,
   loadConversationMessages,
@@ -23,6 +24,7 @@ import {
   type AgentResponse,
   type DashboardData,
   type DashboardReminder,
+  type OneTimeItemDraft,
 } from "./src/lib/agentApi";
 import { supabase } from "./src/lib/supabase";
 import { AuthScreen } from "./src/screens/AuthScreen";
@@ -38,6 +40,14 @@ const emptyDraft: AgentDraft = {
   dueDay: null,
   reminderOffsets: [],
   calendarSyncEnabled: null,
+};
+
+const emptyOneTimeDraft: OneTimeItemDraft = {
+  title: null,
+  itemType: null,
+  scheduledAt: null,
+  notes: null,
+  reminderOffsets: [],
 };
 
 type Message = { id: string; role: "user" | "agent"; text: string };
@@ -78,6 +88,7 @@ export default function App() {
   const [dashboard, setDashboard] = useState<DashboardData>({ today: [], upcoming: [] });
   const [dashboardError, setDashboardError] = useState<string | null>(null);
   const [draft, setDraft] = useState<AgentDraft>(emptyDraft);
+  const [oneTimeDraft, setOneTimeDraft] = useState<OneTimeItemDraft>(emptyOneTimeDraft);
   const [agentResponse, setAgentResponse] = useState<AgentResponse | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -126,8 +137,9 @@ export default function App() {
     setMessages((current) => [...current, { id: `local-user-${Date.now()}`, role: "user", text: trimmedMessage }]);
     setMessage("");
     try {
-      const response = await askAgent(session.access_token, trimmedMessage, draft);
+      const response = await askAgent(session.access_token, trimmedMessage, draft, oneTimeDraft);
       setDraft(response.draft);
+      setOneTimeDraft(response.oneTimeDraft);
       setAgentResponse(response);
       setMessages((current) => [...current, { id: `local-agent-${Date.now()}`, role: "agent", text: response.question }]);
     } catch (error) {
@@ -164,6 +176,22 @@ export default function App() {
       setAgentResponse(null);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "The occurrence could not be deferred. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function confirmOneTimeReminder() {
+    if (!session) return;
+    setLoading(true);
+    setErrorMessage(null);
+    try {
+      await confirmOneTimeItem(session.access_token, oneTimeDraft);
+      setMessages((current) => [...current, { id: `local-agent-${Date.now()}`, role: "agent", text: "Your one-time reminder has been saved." }]);
+      setOneTimeDraft(emptyOneTimeDraft);
+      setAgentResponse(null);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "The one-time reminder could not be saved. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -249,6 +277,18 @@ export default function App() {
                 </Pressable>
               )}
               </>)}
+            {agentResponse?.action === "propose_one_time_item" && (<>
+              <View style={styles.planReviewCard}>
+                <Text style={styles.planReviewTitle}>Review one-time reminder</Text>
+                <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>Name</Text><Text style={styles.planReviewValue}>{oneTimeDraft.title ?? "Not set"}</Text></View>
+                <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>Type</Text><Text style={styles.planReviewValue}>{oneTimeDraft.itemType ?? "Not set"}</Text></View>
+                <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>When</Text><Text style={styles.planReviewValue}>{formatDraftDate(oneTimeDraft.scheduledAt)}</Text></View>
+                {oneTimeDraft.notes && <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>Notes</Text><Text style={styles.planReviewValue}>{oneTimeDraft.notes}</Text></View>}
+              </View>
+              <Pressable disabled={loading} onPress={confirmOneTimeReminder} style={styles.confirmButton}>
+                <Text style={styles.primaryButtonText}>Confirm and save reminder</Text>
+              </Pressable>
+            </>)}
             {agentResponse?.action === "propose_defer_occurrence" &&
             (isAgentDemoMode ? (
               <Text style={styles.demoMessage}>Agent test mode: deferring is disabled.</Text>

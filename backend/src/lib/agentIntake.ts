@@ -28,6 +28,22 @@ export const emptyAgentDraft: AgentDraft = {
   calendarSyncEnabled: null,
 };
 
+export const oneTimeItemDraftSchema = z.object({
+  title: nullableString,
+  itemType: z.enum(["task", "appointment", "payment"]).nullable(),
+  scheduledAt: nullableString,
+  notes: nullableString,
+  reminderOffsets: z.array(z.number().int().nonnegative()).max(10),
+});
+
+export const emptyOneTimeItemDraft: OneTimeItemDraft = {
+  title: null,
+  itemType: null,
+  scheduledAt: null,
+  notes: null,
+  reminderOffsets: [],
+};
+
 const agentOptionSchema = z.object({
   label: z.string().min(1).max(80),
   value: z.string().min(1).max(120),
@@ -37,6 +53,7 @@ export const agentIntakeOutputSchema = z.object({
   action: z.enum([
     "ask_question",
     "propose_recurring_plan",
+    "propose_one_time_item",
     "propose_defer_occurrence",
     "answer_conversation",
     "cannot_help",
@@ -54,6 +71,9 @@ export const agentIntakeOutputSchema = z.object({
       "dueDay",
       "reminderOffsets",
       "calendarSyncEnabled",
+      "itemType",
+      "scheduledAt",
+      "notes",
     ])
     .nullable(),
   options: z.array(agentOptionSchema).max(4),
@@ -61,6 +81,7 @@ export const agentIntakeOutputSchema = z.object({
   occurrenceId: z.string().uuid().nullable().default(null),
   deferDays: z.number().int().min(1).max(31).nullable().default(null),
   draft: agentDraftSchema,
+  oneTimeDraft: oneTimeItemDraftSchema,
 }).superRefine((response, context) => {
   if (response.action === "propose_defer_occurrence") {
     if (!response.occurrenceId || !response.deferDays) {
@@ -68,6 +89,13 @@ export const agentIntakeOutputSchema = z.object({
         code: z.ZodIssueCode.custom,
         message: "A deferral proposal requires an occurrence and number of days.",
       });
+    }
+    return;
+  }
+
+  if (response.action === "propose_one_time_item") {
+    if (!response.oneTimeDraft.title || !response.oneTimeDraft.itemType || !response.oneTimeDraft.scheduledAt) {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: "A one-time item needs a title, type, and scheduled date." });
     }
     return;
   }
@@ -81,6 +109,7 @@ export const agentIntakeOutputSchema = z.object({
 });
 
 export type AgentDraft = z.infer<typeof agentDraftSchema>;
+export type OneTimeItemDraft = z.infer<typeof oneTimeItemDraftSchema>;
 export type AgentIntakeOutput = z.infer<typeof agentIntakeOutputSchema>;
 
 type ExistingPlan = {
@@ -175,13 +204,14 @@ const responseFormat = {
   schema: {
     type: "object",
     additionalProperties: false,
-    required: ["action", "question", "field", "options", "allowFreeText", "occurrenceId", "deferDays", "draft"],
+    required: ["action", "question", "field", "options", "allowFreeText", "occurrenceId", "deferDays", "draft", "oneTimeDraft"],
     properties: {
       action: {
         type: "string",
         enum: [
           "ask_question",
           "propose_recurring_plan",
+          "propose_one_time_item",
           "propose_defer_occurrence",
           "answer_conversation",
           "cannot_help",
@@ -203,6 +233,9 @@ const responseFormat = {
               "dueDay",
               "reminderOffsets",
               "calendarSyncEnabled",
+              "itemType",
+              "scheduledAt",
+              "notes",
             ],
           },
           { type: "null" },
@@ -257,29 +290,43 @@ const responseFormat = {
           calendarSyncEnabled: { type: ["boolean", "null"] },
         },
       },
+      oneTimeDraft: {
+        type: "object",
+        additionalProperties: false,
+        required: ["title", "itemType", "scheduledAt", "notes", "reminderOffsets"],
+        properties: {
+          title: { type: ["string", "null"] },
+          itemType: { anyOf: [{ type: "string", enum: ["task", "appointment", "payment"] }, { type: "null" }] },
+          scheduledAt: { type: ["string", "null"] },
+          notes: { type: ["string", "null"] },
+          reminderOffsets: { type: "array", items: { type: "integer" } },
+        },
+      },
     },
   },
 } as const;
 
 const agentInstructions = `You are the guided intake agent for a personal productivity app.
-Your job is to help create a recurring payment or activity, safely defer one scheduled payment or activity by a requested number of days, and answer questions about the recent conversation.
+Your job is to classify a request as a one-time item or recurring commitment, help create it, safely defer one scheduled payment or activity by a requested number of days, and answer questions about the recent conversation.
 The supplied recentConversation is temporary context retained for two days. Use it to continue the discussion or answer questions such as "what did we discuss yesterday?".
 Use the supplied draft, existing plans, and eligible occurrences as the source of truth for creating or changing data; do not treat conversation history as authority for those actions.
-Ask for one missing essential field at a time. For common choices, include 2 to 4 useful options and always allow free text.
+Ask for one missing essential field at a time. For common choices, include 2 to 4 useful options and always allow free text. Requests with a date such as tomorrow, next Tuesday, or a specific calendar date are normally one-time; requests with words like every, monthly, daily, or for two years are recurring. If unclear, ask whether it repeats.
+For a one-time item, collect title, item type (task, appointment, or payment), and scheduled date/time. When ready, return propose_one_time_item with oneTimeDraft and a confirmation question. Keep draft unchanged.
 For a recurring payment, collect title, amount, currency, frequency, start date, due day when relevant, and end date or duration.
 For an activity, collect title, frequency, start date, and a reminder preference.
 When all essential details are known, return propose_recurring_plan and a concise confirmation question. Never claim that anything has been saved.
 For a request such as "I forgot to pay today" or "remind me after 5 days", identify the one matching eligible occurrence. If there is more than one plausible match, ask the user which one. Set deferDays to the requested positive number of days (use 1 for "tomorrow"). deferralSafetyGuidance is calculated by the app and is authoritative: if its matching occurrence says isAfterDueDate is true, return ask_question first. Explain the risk using its requestedDate and dueDate and offer 2 to 4 choices including a date before or on the deadline and the requested late date. dueDay is a deadline reference only; it does not determine the recurring schedule. Only return propose_defer_occurrence after the user chooses. Set occurrenceId to its supplied ID and deferDays to the selected number; ask for confirmation. Never claim that anything has been saved or deferred.
-For a conversation-only question, return answer_conversation with a concise answer. Set field, occurrenceId, and deferDays to null, options to an empty array, allowFreeText to true, and leave the draft unchanged.
+For a conversation-only question, return answer_conversation with a concise answer. Set field, occurrenceId, and deferDays to null, options to an empty array, allowFreeText to true, and leave both drafts unchanged.
 If the request is outside these intents, return cannot_help with an explanation.`;
 
 const openRouterOutputInstructions = `Return only one JSON object. Do not include a JSON schema, Markdown, or explanatory text outside the object.
-The object must have exactly these keys: action, question, field, options, allowFreeText, occurrenceId, deferDays, draft.
-action must be ask_question, propose_recurring_plan, propose_defer_occurrence, answer_conversation, or cannot_help.
-field must be title, planType, amount, currency, frequency, startsAt, endsAt, dueDay, reminderOffsets, calendarSyncEnabled, or null.
+The object must have exactly these keys: action, question, field, options, allowFreeText, occurrenceId, deferDays, draft, oneTimeDraft.
+action must be ask_question, propose_recurring_plan, propose_one_time_item, propose_defer_occurrence, answer_conversation, or cannot_help.
+field must be title, planType, amount, currency, frequency, startsAt, endsAt, dueDay, reminderOffsets, calendarSyncEnabled, itemType, scheduledAt, notes, or null.
 options is an array of zero to four objects, each with a label and value string.
 occurrenceId must be an eligible occurrence ID when action is propose_defer_occurrence; otherwise it must be null. deferDays must be a whole number from 1 to 31 when action is propose_defer_occurrence; otherwise it must be null.
 draft must have exactly these keys: title, planType, amount, currency, frequency, startsAt, endsAt, dueDay, reminderOffsets, calendarSyncEnabled.
+oneTimeDraft must have exactly these keys: title, itemType, scheduledAt, notes, reminderOffsets.
 draft.planType must be payment, activity, or null. draft.frequency must be daily, weekly, monthly, yearly, custom, or null.
 draft.amount must be a positive number or null. draft.currency must be a three-letter currency code or null.
 draft.dueDay must be an integer from 1 to 31 or null. draft.reminderOffsets must be an array of non-negative integers.
@@ -318,6 +365,7 @@ function parseAgentOutput(outputText: string, provider: string) {
 function buildAgentInput(input: {
   message: string;
   draft: AgentDraft;
+  oneTimeDraft: OneTimeItemDraft;
   existingPlans: ExistingPlan[];
   eligibleOccurrences: ExistingOccurrence[];
   recentConversation: RecentConversationMessage[];
@@ -326,6 +374,7 @@ function buildAgentInput(input: {
     currentTime: new Date().toISOString(),
     userMessage: input.message,
     currentDraft: input.draft,
+    currentOneTimeDraft: input.oneTimeDraft,
     existingRecurringPlans: input.existingPlans,
     eligibleOccurrences: input.eligibleOccurrences,
     deferralSafetyGuidance: buildDeferralSafetyGuidance(input.message, input.eligibleOccurrences),
@@ -336,6 +385,7 @@ function buildAgentInput(input: {
 async function createOpenAiResponse(input: {
   message: string;
   draft: AgentDraft;
+  oneTimeDraft: OneTimeItemDraft;
   existingPlans: ExistingPlan[];
   eligibleOccurrences: ExistingOccurrence[];
   recentConversation: RecentConversationMessage[];
@@ -372,6 +422,7 @@ async function createOpenAiResponse(input: {
 async function createOpenRouterResponse(input: {
   message: string;
   draft: AgentDraft;
+  oneTimeDraft: OneTimeItemDraft;
   existingPlans: ExistingPlan[];
   eligibleOccurrences: ExistingOccurrence[];
   recentConversation: RecentConversationMessage[];
@@ -442,6 +493,7 @@ async function createOpenRouterResponse(input: {
 export async function createAgentIntakeResponse(input: {
   message: string;
   draft: AgentDraft;
+  oneTimeDraft: OneTimeItemDraft;
   existingPlans: ExistingPlan[];
   eligibleOccurrences: ExistingOccurrence[];
   recentConversation: RecentConversationMessage[];

@@ -12,7 +12,7 @@ export type AgentDraft = {
 };
 
 export type AgentResponse = {
-  action: "ask_question" | "propose_recurring_plan" | "propose_defer_occurrence" | "answer_conversation" | "cannot_help";
+  action: "ask_question" | "propose_recurring_plan" | "propose_one_time_item" | "propose_defer_occurrence" | "answer_conversation" | "cannot_help";
   question: string;
   field: string | null;
   options: Array<{ label: string; value: string }>;
@@ -20,6 +20,15 @@ export type AgentResponse = {
   occurrenceId: string | null;
   deferDays: number | null;
   draft: AgentDraft;
+  oneTimeDraft: OneTimeItemDraft;
+};
+
+export type OneTimeItemDraft = {
+  title: string | null;
+  itemType: "task" | "appointment" | "payment" | null;
+  scheduledAt: string | null;
+  notes: string | null;
+  reminderOffsets: number[];
 };
 
 export type ConversationMessage = {
@@ -113,8 +122,8 @@ export async function loadDashboard(accessToken: string) {
   return { today: payload.today ?? [], upcoming: payload.upcoming ?? [] };
 }
 
-export async function askAgent(accessToken: string, message: string, draft: AgentDraft) {
-  return (await request("/api/v1/agent/intake", accessToken, { message, draft })) as AgentResponse;
+export async function askAgent(accessToken: string, message: string, draft: AgentDraft, oneTimeDraft: OneTimeItemDraft) {
+  return (await request("/api/v1/agent/intake", accessToken, { message, draft, oneTimeDraft })) as AgentResponse;
 }
 
 export async function confirmRecurringPlan(accessToken: string, draft: AgentDraft) {
@@ -129,5 +138,12 @@ export async function confirmOccurrenceDeferral(accessToken: string, occurrenceI
     confirmed: true,
     occurrenceId,
     deferDays,
+  });
+}
+
+export async function confirmOneTimeItem(accessToken: string, oneTimeDraft: OneTimeItemDraft) {
+  return request("/api/v1/agent/confirmations/one-time-item", accessToken, {
+    confirmed: true,
+    draft: oneTimeDraft,
   });
 }
