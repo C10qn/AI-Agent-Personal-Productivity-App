@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { buildUpcomingOccurrenceDates } from "../lib/planOccurrences.js";
 import { createSupabaseClient } from "../lib/supabase.js";
+import { storeShortLivedConversation } from "./agentMessages.js";
 import {
   type AuthenticatedRequest,
   requireAuthenticatedUser,
@@ -102,6 +103,18 @@ agentConfirmationsRouter.post(
       return;
     }
 
+    try {
+      const dayLabel = parsed.data.deferDays === 1 ? "tomorrow" : `in ${parsed.data.deferDays} days`;
+      await storeShortLivedConversation(
+        authenticatedRequest.auth.accessToken,
+        authenticatedRequest.auth.userId,
+        [{ role: "agent", content: `Done. I moved this occurrence to ${dayLabel}.` }],
+      );
+    } catch {
+      // The occurrence has already been safely updated; conversation history
+      // is helpful context but must not turn that successful action into an error.
+    }
+
     response.json({ occurrence: data });
   },
 );
@@ -187,6 +200,17 @@ agentConfirmationsRouter.post(
         });
         return;
       }
+    }
+
+    try {
+      await storeShortLivedConversation(
+        authenticatedRequest.auth.accessToken,
+        authenticatedRequest.auth.userId,
+        [{ role: "agent", content: "Your recurring plan has been saved." }],
+      );
+    } catch {
+      // A saved plan must remain successful even if optional conversation
+      // history is temporarily unavailable.
     }
 
     response.status(201).json({ plan: data, occurrenceCount: occurrenceDates.length });
