@@ -121,12 +121,13 @@ export default function App() {
   }
 
   async function confirmDeferral() {
-    if (!session || !agentResponse?.occurrenceId) return;
+    if (!session || !agentResponse?.occurrenceId || !agentResponse.deferDays) return;
     setLoading(true);
     setErrorMessage(null);
     try {
-      await confirmOccurrenceDeferral(session.access_token, agentResponse.occurrenceId);
-      setMessages((current) => [...current, { id: `local-agent-${Date.now()}`, role: "agent", text: "Done. I moved this occurrence to tomorrow." }]);
+      await confirmOccurrenceDeferral(session.access_token, agentResponse.occurrenceId, agentResponse.deferDays);
+      const dayLabel = agentResponse.deferDays === 1 ? "tomorrow" : `in ${agentResponse.deferDays} days`;
+      setMessages((current) => [...current, { id: `local-agent-${Date.now()}`, role: "agent", text: `Done. I moved this occurrence to ${dayLabel}.` }]);
       setAgentResponse(null);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "The occurrence could not be deferred. Please try again.");
@@ -195,8 +196,8 @@ export default function App() {
             (isAgentDemoMode ? (
               <Text style={styles.demoMessage}>Agent test mode: deferring is disabled.</Text>
             ) : (
-              <Pressable disabled={loading || !agentResponse.occurrenceId} onPress={confirmDeferral} style={styles.confirmButton}>
-                <Text style={styles.primaryButtonText}>Confirm and move to tomorrow</Text>
+              <Pressable disabled={loading || !agentResponse.occurrenceId || !agentResponse.deferDays} onPress={confirmDeferral} style={styles.confirmButton}>
+                <Text style={styles.primaryButtonText}>Confirm and move {agentResponse.deferDays === 1 ? "to tomorrow" : `by ${agentResponse.deferDays} days`}</Text>
               </Pressable>
             ))}
           {errorMessage && <Text style={styles.errorText}>{errorMessage}</Text>}

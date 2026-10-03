@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { recurringPlanConfirmationSchema } from "./agentConfirmations.js";
+import {
+  deferOccurrenceConfirmationSchema,
+  recurringPlanConfirmationSchema,
+} from "./agentConfirmations.js";
 
 const paymentDraft = {
   title: "Monthly rent",
@@ -61,6 +64,16 @@ describe("recurring plan confirmation", () => {
       expect(result.data.draft.startsAt).toBe("2026-11-01T00:00:00+08:00");
       expect(result.data.draft.endsAt).toBe("2028-11-01T00:00:00+08:00");
     }
+  });
+
+  it("accepts a requested positive number of days for an occurrence deferral", () => {
+    expect(
+      deferOccurrenceConfirmationSchema.safeParse({
+        confirmed: true,
+        occurrenceId: "123e4567-e89b-12d3-a456-426614174000",
+        deferDays: 5,
+      }).success,
+    ).toBe(true);
   });
 
 });

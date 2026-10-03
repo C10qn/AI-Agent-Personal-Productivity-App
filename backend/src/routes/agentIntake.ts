@@ -51,6 +51,7 @@ agentIntakeRouter.post("/", (request, response, next) => {
     ends_at: string | null;
     amount: number | string | null;
     currency: string | null;
+    due_day: number | null;
   }> = [];
   let eligibleOccurrences: Array<{
     id: string;
@@ -59,6 +60,7 @@ agentIntakeRouter.post("/", (request, response, next) => {
     scheduledFor: string;
     effectiveFor: string;
     status: string;
+    dueDay: number | null;
   }> = [];
   let recentConversation: Array<{
     role: "user" | "agent";
@@ -72,7 +74,7 @@ agentIntakeRouter.post("/", (request, response, next) => {
       authenticatedRequest.auth.accessToken,
     )
       .from("recurring_plans")
-      .select("id, title, plan_type, frequency, starts_at, ends_at, amount, currency")
+      .select("id, title, plan_type, frequency, starts_at, ends_at, amount, currency, due_day")
       .eq("user_id", authenticatedRequest.auth.userId)
       .in("status", ["active", "paused"])
       .order("starts_at", { ascending: false })
@@ -119,6 +121,7 @@ agentIntakeRouter.post("/", (request, response, next) => {
             scheduledFor: occurrence.scheduled_for,
             effectiveFor: occurrence.effective_for,
             status: occurrence.status,
+            dueDay: plan.due_day,
           }]
         : [];
     });
@@ -145,6 +148,19 @@ agentIntakeRouter.post("/", (request, response, next) => {
     }
   }
 
+  if (!isAgentDemoMode()) {
+    const authenticatedRequest = request as AuthenticatedRequest;
+    try {
+      // Store the user's turn first so manually entered messages and option
+      // selections are retained even when the AI provider later fails.
+      await storeShortLivedConversation(authenticatedRequest.auth.accessToken, authenticatedRequest.auth.userId, [
+        { role: "user", content: parsed.data.message },
+      ]);
+    } catch {
+      // Conversation history is optional and must not block the agent.
+    }
+  }
+
   try {
     const agentResponse = await createAgentIntakeResponse({
       message: parsed.data.message,
@@ -158,7 +174,6 @@ agentIntakeRouter.post("/", (request, response, next) => {
       const authenticatedRequest = request as AuthenticatedRequest;
       try {
         await storeShortLivedConversation(authenticatedRequest.auth.accessToken, authenticatedRequest.auth.userId, [
-          { role: "user", content: parsed.data.message },
           { role: "agent", content: agentResponse.question },
         ]);
       } catch {
@@ -172,12 +187,15 @@ agentIntakeRouter.post("/", (request, response, next) => {
     const unavailableConfiguration = message.endsWith("is not configured.") || message.startsWith("AI_PROVIDER must");
     const noCredits = message.includes("OpenAI request failed with status 429.");
     const timedOut = message === "OpenRouter request timed out.";
+    const invalidProviderOutput = message === "OpenRouter returned an invalid agent response.";
 
     response.status(timedOut ? 504 : unavailableConfiguration || noCredits ? 503 : 502).json({
       message: noCredits
         ? "The OpenAI API account has no credits remaining. Add API credits, then try again."
         : timedOut
           ? "The AI provider took too long to respond. Please try again."
+          : invalidProviderOutput
+            ? "The selected free AI model returned an invalid reply. Please try again."
         : unavailableConfiguration
           ? "The selected AI provider is not configured on the server."
           : "The agent could not respond right now.",

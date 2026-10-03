@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   agentIntakeOutputSchema,
+  buildDeferralSafetyGuidance,
   emptyAgentDraft,
 } from "../lib/agentIntake.js";
 
@@ -18,6 +19,7 @@ describe("agent intake response", () => {
       ],
       allowFreeText: true,
       occurrenceId: null,
+      deferDays: null,
       draft: { ...emptyAgentDraft, title: "Rent", planType: "payment" },
     });
 
@@ -32,6 +34,7 @@ describe("agent intake response", () => {
       options: [{ label: "Monthly" }],
       allowFreeText: true,
       occurrenceId: null,
+      deferDays: null,
       draft: emptyAgentDraft,
     });
 
@@ -46,6 +49,7 @@ describe("agent intake response", () => {
       options: [],
       allowFreeText: false,
       occurrenceId: "123e4567-e89b-12d3-a456-426614174000",
+      deferDays: 1,
       draft: emptyAgentDraft,
     });
 
@@ -60,9 +64,28 @@ describe("agent intake response", () => {
       options: [],
       allowFreeText: true,
       occurrenceId: null,
+      deferDays: null,
       draft: emptyAgentDraft,
     });
 
     expect(result.success).toBe(true);
+  });
+
+  it("flags a requested payment deferral that would pass the due date", () => {
+    expect(buildDeferralSafetyGuidance("Remind me after 5 days", [{
+      id: "123e4567-e89b-12d3-a456-426614174000",
+      title: "Rent",
+      planType: "payment",
+      scheduledFor: "2026-11-01T00:00:00+08:00",
+      effectiveFor: "2026-11-01T00:00:00+08:00",
+      status: "scheduled",
+      dueDay: 5,
+    }])).toEqual([{
+      occurrenceId: "123e4567-e89b-12d3-a456-426614174000",
+      requestedDeferDays: 5,
+      requestedDate: "2026-11-06",
+      dueDate: "2026-11-05",
+      isAfterDueDate: true,
+    }]);
   });
 });

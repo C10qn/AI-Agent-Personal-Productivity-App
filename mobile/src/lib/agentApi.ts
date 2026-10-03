@@ -18,6 +18,7 @@ export type AgentResponse = {
   options: Array<{ label: string; value: string }>;
   allowFreeText: boolean;
   occurrenceId: string | null;
+  deferDays: number | null;
   draft: AgentDraft;
 };
 
@@ -93,9 +94,10 @@ export async function confirmRecurringPlan(accessToken: string, draft: AgentDraf
   });
 }
 
-export async function confirmOccurrenceDeferral(accessToken: string, occurrenceId: string) {
+export async function confirmOccurrenceDeferral(accessToken: string, occurrenceId: string, deferDays: number) {
   return request("/api/v1/agent/confirmations/defer-occurrence", accessToken, {
     confirmed: true,
     occurrenceId,
+    deferDays,
   });
 }

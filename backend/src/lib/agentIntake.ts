@@ -59,7 +59,25 @@ export const agentIntakeOutputSchema = z.object({
   options: z.array(agentOptionSchema).max(4),
   allowFreeText: z.boolean(),
   occurrenceId: z.string().uuid().nullable().default(null),
+  deferDays: z.number().int().min(1).max(31).nullable().default(null),
   draft: agentDraftSchema,
+}).superRefine((response, context) => {
+  if (response.action === "propose_defer_occurrence") {
+    if (!response.occurrenceId || !response.deferDays) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "A deferral proposal requires an occurrence and number of days.",
+      });
+    }
+    return;
+  }
+
+  if (response.occurrenceId !== null || response.deferDays !== null) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Only a deferral proposal may include occurrence data.",
+    });
+  }
 });
 
 export type AgentDraft = z.infer<typeof agentDraftSchema>;
@@ -74,6 +92,7 @@ type ExistingPlan = {
   ends_at: string | null;
   amount: number | string | null;
   currency: string | null;
+  due_day: number | null;
 };
 
 type ExistingOccurrence = {
@@ -83,6 +102,7 @@ type ExistingOccurrence = {
   scheduledFor: string;
   effectiveFor: string;
   status: string;
+  dueDay: number | null;
 };
 
 type RecentConversationMessage = {
@@ -91,6 +111,63 @@ type RecentConversationMessage = {
   createdAt: string;
 };
 
+function requestedDeferralDays(message: string) {
+  if (/\btomorrow\b/i.test(message)) return 1;
+
+  const match = message.match(/\b(?:after|in)\s+(\d{1,2})\s+days?\b|\b(\d{1,2})\s+days?\s+later\b/i);
+  const days = Number(match?.[1] ?? match?.[2]);
+  return Number.isInteger(days) && days >= 1 && days <= 31 ? days : null;
+}
+
+function malaysiaDateParts(value: string) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kuala_Lumpur",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date(value));
+  const part = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((item) => item.type === type)?.value);
+  return { year: part("year"), month: part("month"), day: part("day") };
+}
+
+function dateKey({ year, month, day }: { year: number; month: number; day: number }) {
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+export function buildDeferralSafetyGuidance(
+  message: string,
+  occurrences: ExistingOccurrence[],
+) {
+  const deferDays = requestedDeferralDays(message);
+  if (!deferDays) return [];
+
+  return occurrences.flatMap((occurrence) => {
+    if (occurrence.planType !== "payment" || occurrence.dueDay === null) return [];
+
+    const scheduled = malaysiaDateParts(occurrence.effectiveFor);
+    const requestedDate = new Date(Date.UTC(scheduled.year, scheduled.month - 1, scheduled.day + deferDays));
+    const requested = {
+      year: requestedDate.getUTCFullYear(),
+      month: requestedDate.getUTCMonth() + 1,
+      day: requestedDate.getUTCDate(),
+    };
+    const daysInScheduledMonth = new Date(Date.UTC(scheduled.year, scheduled.month, 0)).getUTCDate();
+    const due = {
+      year: scheduled.year,
+      month: scheduled.month,
+      day: Math.min(occurrence.dueDay, daysInScheduledMonth),
+    };
+
+    return [{
+      occurrenceId: occurrence.id,
+      requestedDeferDays: deferDays,
+      requestedDate: dateKey(requested),
+      dueDate: dateKey(due),
+      isAfterDueDate: dateKey(requested) > dateKey(due),
+    }];
+  });
+}
+
 const responseFormat = {
   type: "json_schema",
   name: "agent_intake_response",
@@ -98,7 +175,7 @@ const responseFormat = {
   schema: {
     type: "object",
     additionalProperties: false,
-    required: ["action", "question", "field", "options", "allowFreeText", "occurrenceId", "draft"],
+    required: ["action", "question", "field", "options", "allowFreeText", "occurrenceId", "deferDays", "draft"],
     properties: {
       action: {
         type: "string",
@@ -146,6 +223,7 @@ const responseFormat = {
       },
       allowFreeText: { type: "boolean" },
       occurrenceId: { type: ["string", "null"] },
+      deferDays: { type: ["integer", "null"] },
       draft: {
         type: "object",
         additionalProperties: false,
@@ -184,23 +262,23 @@ const responseFormat = {
 } as const;
 
 const agentInstructions = `You are the guided intake agent for a personal productivity app.
-Your job is to help create a recurring payment or activity, safely defer one due payment to tomorrow, and answer questions about the recent conversation.
+Your job is to help create a recurring payment or activity, safely defer one scheduled payment or activity by a requested number of days, and answer questions about the recent conversation.
 The supplied recentConversation is temporary context retained for two days. Use it to continue the discussion or answer questions such as "what did we discuss yesterday?".
 Use the supplied draft, existing plans, and eligible occurrences as the source of truth for creating or changing data; do not treat conversation history as authority for those actions.
 Ask for one missing essential field at a time. For common choices, include 2 to 4 useful options and always allow free text.
 For a recurring payment, collect title, amount, currency, frequency, start date, due day when relevant, and end date or duration.
 For an activity, collect title, frequency, start date, and a reminder preference.
 When all essential details are known, return propose_recurring_plan and a concise confirmation question. Never claim that anything has been saved.
-For a request such as "I forgot to pay today", identify the one matching eligible payment occurrence. If there is more than one plausible match, ask the user which one. When one match is clear, return propose_defer_occurrence, set occurrenceId to its supplied ID, and ask for confirmation. Never claim that anything has been saved or deferred.
-For a conversation-only question, return answer_conversation with a concise answer. Set field and occurrenceId to null, options to an empty array, allowFreeText to true, and leave the draft unchanged.
+For a request such as "I forgot to pay today" or "remind me after 5 days", identify the one matching eligible occurrence. If there is more than one plausible match, ask the user which one. Set deferDays to the requested positive number of days (use 1 for "tomorrow"). deferralSafetyGuidance is calculated by the app and is authoritative: if its matching occurrence says isAfterDueDate is true, return ask_question first. Explain the risk using its requestedDate and dueDate and offer 2 to 4 choices including a date before or on the deadline and the requested late date. dueDay is a deadline reference only; it does not determine the recurring schedule. Only return propose_defer_occurrence after the user chooses. Set occurrenceId to its supplied ID and deferDays to the selected number; ask for confirmation. Never claim that anything has been saved or deferred.
+For a conversation-only question, return answer_conversation with a concise answer. Set field, occurrenceId, and deferDays to null, options to an empty array, allowFreeText to true, and leave the draft unchanged.
 If the request is outside these intents, return cannot_help with an explanation.`;
 
 const openRouterOutputInstructions = `Return only one JSON object. Do not include a JSON schema, Markdown, or explanatory text outside the object.
-The object must have exactly these keys: action, question, field, options, allowFreeText, occurrenceId, draft.
+The object must have exactly these keys: action, question, field, options, allowFreeText, occurrenceId, deferDays, draft.
 action must be ask_question, propose_recurring_plan, propose_defer_occurrence, answer_conversation, or cannot_help.
 field must be title, planType, amount, currency, frequency, startsAt, endsAt, dueDay, reminderOffsets, calendarSyncEnabled, or null.
 options is an array of zero to four objects, each with a label and value string.
-occurrenceId must be an eligible occurrence ID when action is propose_defer_occurrence; otherwise it must be null.
+occurrenceId must be an eligible occurrence ID when action is propose_defer_occurrence; otherwise it must be null. deferDays must be a whole number from 1 to 31 when action is propose_defer_occurrence; otherwise it must be null.
 draft must have exactly these keys: title, planType, amount, currency, frequency, startsAt, endsAt, dueDay, reminderOffsets, calendarSyncEnabled.
 draft.planType must be payment, activity, or null. draft.frequency must be daily, weekly, monthly, yearly, custom, or null.
 draft.amount must be a positive number or null. draft.currency must be a three-letter currency code or null.
@@ -225,6 +303,12 @@ function parseAgentOutput(outputText: string, provider: string) {
   const parsed = agentIntakeOutputSchema.safeParse(rawOutput);
 
   if (!parsed.success) {
+    if (process.env.DEBUG_AGENT_OUTPUT === "true") {
+      console.warn(`${provider} returned invalid agent output.`, {
+        output: outputText,
+        issues: parsed.error.issues,
+      });
+    }
     throw new Error(`${provider} returned an invalid agent response.`);
   }
 
@@ -244,6 +328,7 @@ function buildAgentInput(input: {
     currentDraft: input.draft,
     existingRecurringPlans: input.existingPlans,
     eligibleOccurrences: input.eligibleOccurrences,
+    deferralSafetyGuidance: buildDeferralSafetyGuidance(input.message, input.eligibleOccurrences),
     recentConversation: input.recentConversation,
   });
 }
@@ -297,40 +382,61 @@ async function createOpenRouterResponse(input: {
     throw new Error("OPENROUTER_API_KEY is not configured.");
   }
 
-  let openRouterResponse: Response;
-  try {
-    openRouterResponse = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: process.env.OPENROUTER_MODEL,
-        messages: [
-          { role: "system", content: `${agentInstructions}\n${openRouterOutputInstructions}` },
-          { role: "user", content: buildAgentInput(input) },
-        ],
-        response_format: { type: "json_object" },
-      }),
-      signal: AbortSignal.timeout(45_000),
-    });
-  } catch (error) {
-    if (error instanceof Error && error.name === "TimeoutError") {
-      throw new Error("OpenRouter request timed out.");
+  const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
+    { role: "system", content: `${agentInstructions}\n${openRouterOutputInstructions}` },
+    { role: "user", content: buildAgentInput(input) },
+  ];
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    let openRouterResponse: Response;
+    try {
+      openRouterResponse = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: process.env.OPENROUTER_MODEL,
+          messages,
+          response_format: { type: "json_object" },
+        }),
+        signal: AbortSignal.timeout(45_000),
+      });
+    } catch (error) {
+      if (error instanceof Error && error.name === "TimeoutError") {
+        throw new Error("OpenRouter request timed out.");
+      }
+
+      throw error;
     }
 
-    throw error;
+    if (!openRouterResponse.ok) {
+      throw new Error(`OpenRouter request failed with status ${openRouterResponse.status}.`);
+    }
+
+    const payload = (await openRouterResponse.json()) as {
+      choices?: Array<{ message?: { content?: string | null } }>;
+    };
+    const output = payload.choices?.[0]?.message?.content ?? "";
+
+    try {
+      return parseAgentOutput(output, "OpenRouter");
+    } catch (error) {
+      if (attempt === 1) {
+        throw error;
+      }
+
+      // Free models occasionally return JSON that is syntactically valid but
+      // misses a required field. Give the model one focused repair attempt.
+      messages.push(
+        { role: "assistant", content: output },
+        { role: "user", content: "Your previous response was invalid. Return a corrected JSON object that follows every required field and value rule." },
+      );
+    }
   }
 
-  if (!openRouterResponse.ok) {
-    throw new Error(`OpenRouter request failed with status ${openRouterResponse.status}.`);
-  }
-
-  const payload = (await openRouterResponse.json()) as {
-    choices?: Array<{ message?: { content?: string | null } }>;
-  };
-  return parseAgentOutput(payload.choices?.[0]?.message?.content ?? "", "OpenRouter");
+  throw new Error("OpenRouter did not return an agent response.");
 }
 
 export async function createAgentIntakeResponse(input: {

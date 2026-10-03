@@ -50,9 +50,10 @@ export const recurringPlanConfirmationSchema = z
 
 export const agentConfirmationsRouter = Router();
 
-const deferOccurrenceConfirmationSchema = z.object({
+export const deferOccurrenceConfirmationSchema = z.object({
   confirmed: z.literal(true),
   occurrenceId: z.string().uuid(),
+  deferDays: z.number().int().min(1).max(31),
 });
 
 agentConfirmationsRouter.post(
@@ -87,7 +88,7 @@ agentConfirmationsRouter.post(
     }
 
     const deferredTo = new Date(occurrence.effective_for);
-    deferredTo.setUTCDate(deferredTo.getUTCDate() + 1);
+    deferredTo.setUTCDate(deferredTo.getUTCDate() + parsed.data.deferDays);
     const { data, error } = await createSupabaseClient(authenticatedRequest.auth.accessToken)
       .from("plan_occurrences")
       .update({ status: "deferred", effective_for: deferredTo.toISOString() })
