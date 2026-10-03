@@ -27,7 +27,7 @@ export const recurringPlanConfirmationSchema = z
       endsAt: agentDateTimeSchema.nullable(),
       dueDay: z.number().int().min(1).max(31).nullable().default(null),
       reminderOffsets: z.array(z.number().int().nonnegative()).max(10).default([7, 1]),
-      calendarSyncEnabled: z.boolean().nullable().default(false),
+      calendarSyncEnabled: z.boolean().nullable().default(false).transform((value) => value ?? false),
     }),
   })
   .superRefine(({ draft }, context) => {
@@ -146,7 +146,18 @@ agentConfirmationsRouter.post(
       .single();
 
     if (error) {
-      response.status(500).json({ message: "The confirmed recurring plan could not be saved." });
+      console.error("Supabase could not save confirmed recurring plan.", {
+        code: error.code,
+        details: error.details,
+        hint: error.hint,
+        message: error.message,
+      });
+      const diagnostic = process.env.NODE_ENV === "production"
+        ? ""
+        : ` Database: ${error.message}`;
+      response.status(500).json({
+        message: `The confirmed recurring plan could not be saved.${diagnostic}`,
+      });
       return;
     }
 

@@ -66,6 +66,18 @@ describe("recurring plan confirmation", () => {
     }
   });
 
+  it("defaults a missing calendar preference to disabled for database storage", () => {
+    const result = recurringPlanConfirmationSchema.safeParse({
+      confirmed: true,
+      draft: { ...paymentDraft, calendarSyncEnabled: null },
+    });
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.draft.calendarSyncEnabled).toBe(false);
+    }
+  });
+
   it("accepts a requested positive number of days for an occurrence deferral", () => {
     expect(
       deferOccurrenceConfirmationSchema.safeParse({
