@@ -29,6 +29,23 @@ export type ConversationMessage = {
   created_at: string;
 };
 
+export type DashboardReminder = {
+  id: string;
+  title: string;
+  planType: "payment" | "activity" | "agent_task";
+  amount: number | string | null;
+  currency: string | null;
+  dueDay: number | null;
+  scheduledFor: string;
+  effectiveFor: string;
+  status: "scheduled" | "due" | "deferred";
+};
+
+export type DashboardData = {
+  today: DashboardReminder[];
+  upcoming: DashboardReminder[];
+};
+
 const apiBaseUrl = process.env.EXPO_PUBLIC_API_BASE_URL?.replace(/\/$/, "");
 
 function requireApiBaseUrl() {
@@ -81,6 +98,19 @@ export async function loadConversationMessages(accessToken: string) {
   }
 
   return payload.messages ?? [];
+}
+
+export async function loadDashboard(accessToken: string) {
+  const response = await fetch(`${requireApiBaseUrl()}/api/v1/dashboard`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  const payload = (await response.json()) as Partial<DashboardData> & { message?: string };
+
+  if (!response.ok) {
+    throw new Error(payload.message ?? "Dashboard could not be loaded.");
+  }
+
+  return { today: payload.today ?? [], upcoming: payload.upcoming ?? [] };
 }
 
 export async function askAgent(accessToken: string, message: string, draft: AgentDraft) {

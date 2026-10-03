@@ -1,0 +1,78 @@
+import { Router } from "express";
+
+import { createSupabaseClient } from "../lib/supabase.js";
+import {
+  type AuthenticatedRequest,
+  requireAuthenticatedUser,
+} from "../middleware/requireAuthenticatedUser.js";
+
+export const dashboardRouter = Router();
+
+export function malaysiaTodayWindow(now = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kuala_Lumpur",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const value = (type: Intl.DateTimeFormatPartTypes) =>
+    Number(parts.find((part) => part.type === type)?.value);
+  const start = new Date(Date.UTC(value("year"), value("month") - 1, value("day") - 1, 16));
+  const end = new Date(start);
+  end.setUTCDate(end.getUTCDate() + 1);
+  return { start: start.toISOString(), end: end.toISOString() };
+}
+
+dashboardRouter.get("/", requireAuthenticatedUser, async (request, response) => {
+  const authenticatedRequest = request as AuthenticatedRequest;
+  const client = createSupabaseClient(authenticatedRequest.auth.accessToken);
+  const { start, end } = malaysiaTodayWindow();
+
+  const { data: plans, error: plansError } = await client
+    .from("recurring_plans")
+    .select("id, title, plan_type, amount, currency, due_day, status")
+    .eq("user_id", authenticatedRequest.auth.userId)
+    .in("status", ["active", "paused"]);
+
+  if (plansError) {
+    response.status(500).json({ message: "Dashboard plans could not be loaded." });
+    return;
+  }
+
+  const plansById = new Map((plans ?? []).map((plan) => [plan.id, plan]));
+  const { data: occurrences, error: occurrencesError } = await client
+    .from("plan_occurrences")
+    .select("id, plan_id, scheduled_for, effective_for, status")
+    .eq("user_id", authenticatedRequest.auth.userId)
+    .in("status", ["scheduled", "due", "deferred"])
+    .gte("effective_for", start)
+    .order("effective_for", { ascending: true })
+    .limit(100);
+
+  if (occurrencesError) {
+    response.status(500).json({ message: "Dashboard reminders could not be loaded." });
+    return;
+  }
+
+  const reminders = (occurrences ?? []).flatMap((occurrence) => {
+    const plan = plansById.get(occurrence.plan_id);
+    return plan
+      ? [{
+          id: occurrence.id,
+          title: plan.title,
+          planType: plan.plan_type,
+          amount: plan.amount,
+          currency: plan.currency,
+          dueDay: plan.due_day,
+          scheduledFor: occurrence.scheduled_for,
+          effectiveFor: occurrence.effective_for,
+          status: occurrence.status,
+        }]
+      : [];
+  });
+
+  response.json({
+    today: reminders.filter((reminder) => reminder.effectiveFor < end),
+    upcoming: reminders,
+  });
+});

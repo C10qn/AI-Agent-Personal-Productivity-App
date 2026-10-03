@@ -17,9 +17,12 @@ import {
   askAgent,
   confirmOccurrenceDeferral,
   confirmRecurringPlan,
+  loadDashboard,
   loadConversationMessages,
   type AgentDraft,
   type AgentResponse,
+  type DashboardData,
+  type DashboardReminder,
 } from "./src/lib/agentApi";
 import { supabase } from "./src/lib/supabase";
 import { AuthScreen } from "./src/screens/AuthScreen";
@@ -38,6 +41,7 @@ const emptyDraft: AgentDraft = {
 };
 
 type Message = { id: string; role: "user" | "agent"; text: string };
+type Screen = "agent" | "dashboard";
 
 const isAgentDemoMode = process.env.EXPO_PUBLIC_AGENT_DEMO_MODE === "true";
 
@@ -51,10 +55,28 @@ function formatDraftDate(value: string | null) {
   });
 }
 
+function formatReminderDate(value: string) {
+  return new Date(value).toLocaleDateString("en-MY", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function formatReminderDetails(reminder: DashboardReminder) {
+  const payment = reminder.amount && reminder.currency ? ` · ${reminder.currency} ${reminder.amount}` : "";
+  const dueDay = reminder.dueDay ? ` · Due day ${reminder.dueDay}` : "";
+  const deferred = reminder.status === "deferred" ? " · Moved" : "";
+  return `${formatReminderDate(reminder.effectiveFor)}${payment}${dueDay}${deferred}`;
+}
+
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
+  const [screen, setScreen] = useState<Screen>("agent");
+  const [dashboard, setDashboard] = useState<DashboardData>({ today: [], upcoming: [] });
+  const [dashboardError, setDashboardError] = useState<string | null>(null);
   const [draft, setDraft] = useState<AgentDraft>(emptyDraft);
   const [agentResponse, setAgentResponse] = useState<AgentResponse | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -83,6 +105,17 @@ export default function App() {
         // A conversation-history failure must not prevent the agent from working.
       });
   }, [session]);
+
+  useEffect(() => {
+    if (!session || screen !== "dashboard") return;
+
+    setDashboardError(null);
+    loadDashboard(session.access_token)
+      .then(setDashboard)
+      .catch((error) => {
+        setDashboardError(error instanceof Error ? error.message : "Dashboard could not be loaded.");
+      });
+  }, [screen, session]);
 
   async function sendToAgent(text: string) {
     const trimmedMessage = text.trim();
@@ -146,33 +179,57 @@ export default function App() {
         <View style={styles.header}>
           <View>
             <Text style={styles.eyebrow}>YOUR AGENT</Text>
-            <Text style={styles.headerTitle}>Plan something</Text>
+            <Text style={styles.headerTitle}>{screen === "agent" ? "Plan something" : "Your dashboard"}</Text>
           </View>
-          <Pressable onPress={() => supabase.auth.signOut()}><Text style={styles.signOut}>Sign out</Text></Pressable>
+          <View style={styles.headerActions}>
+            <Pressable onPress={() => setScreen(screen === "agent" ? "dashboard" : "agent")}><Text style={styles.dashboardLink}>{screen === "agent" ? "Dashboard" : "Agent"}</Text></Pressable>
+            <Pressable onPress={() => supabase.auth.signOut()}><Text style={styles.signOut}>Sign out</Text></Pressable>
+          </View>
         </View>
         <ScrollView contentContainerStyle={styles.messages}>
-          {messages.length === 0 && <Text style={styles.hint}>Try: “I need to pay rent for the next two years.”</Text>}
-          {messages.map((item) => (
-            <View key={item.id} style={[styles.bubble, item.role === "user" ? styles.userBubble : styles.agentBubble]}>
-              <Text style={item.role === "user" ? styles.userText : styles.agentText}>{item.text}</Text>
-            </View>
-          ))}
-          {loading && (
-            <View style={styles.thinkingRow}>
-              <ActivityIndicator color="#4355c5" size="small" />
-              <Text style={styles.thinkingText}>Agent is thinking...</Text>
-            </View>
-          )}
-          {agentResponse?.action === "ask_question" && agentResponse.options.length > 0 && (
-            <View style={styles.options}>
-              {agentResponse.options.map((option) => (
-                <Pressable disabled={loading} key={option.value} onPress={() => sendToAgent(option.value)} style={styles.optionButton}>
-                  <Text style={styles.optionText}>{option.label}</Text>
-                </Pressable>
-              ))}
-            </View>
-          )}
-          {agentResponse?.action === "propose_recurring_plan" &&
+          {screen === "dashboard" ? (<>
+            <Text style={styles.sectionTitle}>Today</Text>
+            {dashboardError && <Text style={styles.errorText}>{dashboardError}</Text>}
+            {!dashboardError && dashboard.today.length === 0 && <Text style={styles.emptyCard}>No reminders scheduled for today.</Text>}
+            {dashboard.today.map((reminder) => (
+              <View key={reminder.id} style={styles.reminderCard}>
+                <Text style={styles.reminderType}>{reminder.planType === "payment" ? "PAYMENT" : "REMINDER"}</Text>
+                <Text style={styles.reminderTitle}>{reminder.title}</Text>
+                <Text style={styles.reminderDetail}>{formatReminderDetails(reminder)}</Text>
+              </View>
+            ))}
+            <Text style={styles.sectionTitle}>All upcoming reminders</Text>
+            {!dashboardError && dashboard.upcoming.length === 0 && <Text style={styles.emptyCard}>Your agent has not created any upcoming reminders yet.</Text>}
+            {dashboard.upcoming.map((reminder) => (
+              <View key={reminder.id} style={styles.reminderCard}>
+                <Text style={styles.reminderType}>{reminder.planType === "payment" ? "PAYMENT" : "REMINDER"}</Text>
+                <Text style={styles.reminderTitle}>{reminder.title}</Text>
+                <Text style={styles.reminderDetail}>{formatReminderDetails(reminder)}</Text>
+              </View>
+            ))}
+          </>) : (<>
+            {messages.length === 0 && <Text style={styles.hint}>Try: “I need to pay rent for the next two years.”</Text>}
+            {messages.map((item) => (
+              <View key={item.id} style={[styles.bubble, item.role === "user" ? styles.userBubble : styles.agentBubble]}>
+                <Text style={item.role === "user" ? styles.userText : styles.agentText}>{item.text}</Text>
+              </View>
+            ))}
+            {loading && (
+              <View style={styles.thinkingRow}>
+                <ActivityIndicator color="#4355c5" size="small" />
+                <Text style={styles.thinkingText}>Agent is thinking...</Text>
+              </View>
+            )}
+            {agentResponse?.action === "ask_question" && agentResponse.options.length > 0 && (
+              <View style={styles.options}>
+                {agentResponse.options.map((option) => (
+                  <Pressable disabled={loading} key={option.value} onPress={() => sendToAgent(option.value)} style={styles.optionButton}>
+                    <Text style={styles.optionText}>{option.label}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+            {agentResponse?.action === "propose_recurring_plan" &&
             (<>
               <View style={styles.planReviewCard}>
                 <Text style={styles.planReviewTitle}>Review recurring plan</Text>
@@ -191,23 +248,24 @@ export default function App() {
                   <Text style={styles.primaryButtonText}>Confirm and save plan</Text>
                 </Pressable>
               )}
-            </>)}
-          {agentResponse?.action === "propose_defer_occurrence" &&
+              </>)}
+            {agentResponse?.action === "propose_defer_occurrence" &&
             (isAgentDemoMode ? (
               <Text style={styles.demoMessage}>Agent test mode: deferring is disabled.</Text>
             ) : (
               <Pressable disabled={loading || !agentResponse.occurrenceId || !agentResponse.deferDays} onPress={confirmDeferral} style={styles.confirmButton}>
                 <Text style={styles.primaryButtonText}>Confirm and move {agentResponse.deferDays === 1 ? "to tomorrow" : `by ${agentResponse.deferDays} days`}</Text>
               </Pressable>
-            ))}
-          {errorMessage && <Text style={styles.errorText}>{errorMessage}</Text>}
+              ))}
+            {errorMessage && <Text style={styles.errorText}>{errorMessage}</Text>}
+          </>)}
         </ScrollView>
-        <View style={styles.composer}>
+        {screen === "agent" && <View style={styles.composer}>
           <TextInput editable={!loading} multiline onChangeText={setMessage} placeholder="Tell your agent what you need…" style={styles.composerInput} value={message} />
           <Pressable disabled={loading || !message.trim()} onPress={() => sendToAgent(message)} style={styles.sendButton}>
             {loading ? <ActivityIndicator color="#ffffff" /> : <Text style={styles.primaryButtonText}>Send</Text>}
           </Pressable>
-        </View>
+        </View>}
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -218,7 +276,7 @@ const styles = StyleSheet.create({
   eyebrow: { color: "#4d5dcd", fontSize: 12, fontWeight: "700", letterSpacing: 1.2 },
   primaryButtonText: { color: "#ffffff", fontWeight: "700" },
   header: { alignItems: "center", backgroundColor: "#ffffff", flexDirection: "row", justifyContent: "space-between", padding: 20 },
-  headerTitle: { color: "#19213f", fontSize: 24, fontWeight: "800", marginTop: 2 }, signOut: { color: "#4355c5", fontWeight: "700" },
+  headerTitle: { color: "#19213f", fontSize: 24, fontWeight: "800", marginTop: 2 }, headerActions: { alignItems: "center", flexDirection: "row", gap: 18 }, dashboardLink: { color: "#4355c5", fontWeight: "700" }, signOut: { color: "#4355c5", fontWeight: "700" },
   messages: { flexGrow: 1, gap: 12, padding: 18 }, hint: { color: "#65708a", lineHeight: 22, padding: 16, textAlign: "center" },
   bubble: { borderRadius: 16, maxWidth: "88%", padding: 14 }, userBubble: { alignSelf: "flex-end", backgroundColor: "#4355c5" }, agentBubble: { alignSelf: "flex-start", backgroundColor: "#ffffff" },
   userText: { color: "#ffffff", fontSize: 16, lineHeight: 22 }, agentText: { color: "#28324b", fontSize: 16, lineHeight: 22 },
@@ -226,6 +284,12 @@ const styles = StyleSheet.create({
   demoMessage: { color: "#65708a", fontSize: 14, lineHeight: 20, padding: 12 },
   options: { flexDirection: "row", flexWrap: "wrap", gap: 8 }, optionButton: { backgroundColor: "#e9ebff", borderRadius: 20, paddingHorizontal: 14, paddingVertical: 10 }, optionText: { color: "#3647ad", fontWeight: "700" },
   errorText: { backgroundColor: "#fff0f0", borderRadius: 10, color: "#a12929", lineHeight: 21, padding: 13 },
+  sectionTitle: { color: "#19213f", fontSize: 19, fontWeight: "800", marginTop: 4 },
+  emptyCard: { backgroundColor: "#ffffff", borderRadius: 12, color: "#65708a", lineHeight: 21, padding: 16 },
+  reminderCard: { backgroundColor: "#ffffff", borderColor: "#d8dcec", borderRadius: 12, borderWidth: 1, gap: 5, padding: 16 },
+  reminderType: { color: "#4d5dcd", fontSize: 11, fontWeight: "800", letterSpacing: 1 },
+  reminderTitle: { color: "#19213f", fontSize: 17, fontWeight: "800" },
+  reminderDetail: { color: "#65708a", fontSize: 14, lineHeight: 20 },
   planReviewCard: { backgroundColor: "#ffffff", borderColor: "#d8dcec", borderRadius: 12, borderWidth: 1, gap: 9, padding: 16 },
   planReviewTitle: { color: "#19213f", fontSize: 17, fontWeight: "800", marginBottom: 3 },
   planReviewRow: { flexDirection: "row", gap: 16, justifyContent: "space-between" },
