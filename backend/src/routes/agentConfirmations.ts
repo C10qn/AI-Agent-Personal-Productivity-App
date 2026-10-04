@@ -97,7 +97,7 @@ agentConfirmationsRouter.post("/one-time-item", requireAuthenticatedUser, async 
 
   try {
     await storeShortLivedConversation(authenticatedRequest.auth.accessToken, authenticatedRequest.auth.userId, [
-      { role: "agent", content: "Your one-time reminder has been saved." },
+      { role: "agent", content: "Your reminder has been saved." },
     ]);
   } catch {
     // The saved item is the source of truth; history is only a convenience.

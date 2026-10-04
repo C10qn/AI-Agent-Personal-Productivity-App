@@ -4,6 +4,7 @@ import {
   agentIntakeOutputSchema,
   buildDeferralSafetyGuidance,
   buildClearOneTimeReminder,
+  completePendingReminderDetails,
   emptyAgentDraft,
   emptyOneTimeItemDraft,
 } from "../lib/agentIntake.js";
@@ -95,15 +96,25 @@ describe("agent intake response", () => {
     }]);
   });
 
-  it("recognizes a clear one-time medicine reminder without asking for its type", () => {
+  it("asks which medication to include after recognizing a medicine reminder", () => {
     expect(buildClearOneTimeReminder("remind me take a med later 5 pm", new Date("2026-10-04T03:00:00.000Z")))
       .toMatchObject({
-        action: "propose_one_time_item",
+        action: "ask_question",
+        question: "Which medication should I include in the reminder?",
         oneTimeDraft: {
           title: "take a med",
           itemType: "task",
           scheduledAt: "2026-10-04T17:00:00+08:00",
         },
       });
+  });
+
+  it("uses the user's answer as reminder detail before proposing the save", () => {
+    expect(completePendingReminderDetails({
+      title: "take a med", itemType: "task", scheduledAt: "2026-10-04T17:00:00+08:00", notes: null, reminderOffsets: [0],
+    }, "Panadol")).toMatchObject({
+      action: "propose_one_time_item",
+      oneTimeDraft: { notes: "Panadol" },
+    });
   });
 });

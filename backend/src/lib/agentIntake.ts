@@ -186,16 +186,45 @@ export function buildClearOneTimeReminder(message: string, now = new Date()): Ag
   const title = rawTitle.replace(/\s+/g, " ").trim();
   if (!title) return null;
 
+  const lowerTitle = title.toLowerCase();
+  const isMedicine = /\b(?:med|medicine|medication)\b/.test(lowerTitle);
+  const isAppointment = /\b(?:doctor|clinic|appointment)\b/.test(lowerTitle);
+  const itemType = isAppointment ? "appointment" : "task";
+  const detailQuestion = isMedicine
+    ? "Which medication should I include in the reminder?"
+    : isAppointment
+      ? "Where is the appointment?"
+      : "Would you like to add a note, or should I save this reminder?";
+
+  return {
+    action: "ask_question",
+    question: detailQuestion,
+    field: "notes",
+    options: [],
+    allowFreeText: true,
+    occurrenceId: null,
+    deferDays: null,
+    draft: emptyAgentDraft,
+    oneTimeDraft: { title, itemType, scheduledAt, notes: null, reminderOffsets: [0] },
+  };
+}
+
+export function completePendingReminderDetails(
+  draft: OneTimeItemDraft,
+  message: string,
+): AgentIntakeOutput | null {
+  if (!draft.title || !draft.itemType || !draft.scheduledAt || draft.notes !== null) return null;
+  const notes = /^(?:skip|no|none)$/i.test(message.trim()) ? null : message.trim();
   return {
     action: "propose_one_time_item",
-    question: `I will remind you to ${title} at ${hour}:${String(minute).padStart(2, "0")} ${meridiem.toUpperCase()} ${relativeDay?.toLowerCase() === "tomorrow" ? "tomorrow" : "today"}. Does this look right?`,
+    question: `I’ll remind you about ${draft.title}${notes ? ` (${notes})` : ""} on the scheduled time. Does this look right?`,
     field: null,
     options: [],
     allowFreeText: true,
     occurrenceId: null,
     deferDays: null,
     draft: emptyAgentDraft,
-    oneTimeDraft: { title, itemType: "task", scheduledAt, notes: null, reminderOffsets: [0] },
+    oneTimeDraft: { ...draft, notes },
   };
 }
 
@@ -534,6 +563,9 @@ export async function createAgentIntakeResponse(input: {
   eligibleOccurrences: ExistingOccurrence[];
   recentConversation: RecentConversationMessage[];
 }) {
+  const completedPendingReminder = completePendingReminderDetails(input.oneTimeDraft, input.message);
+  if (completedPendingReminder) return completedPendingReminder;
+
   const clearOneTimeReminder = buildClearOneTimeReminder(input.message);
   if (clearOneTimeReminder) return clearOneTimeReminder;
 

@@ -187,7 +187,7 @@ export default function App() {
     setErrorMessage(null);
     try {
       await confirmOneTimeItem(session.access_token, oneTimeDraft);
-      setMessages((current) => [...current, { id: `local-agent-${Date.now()}`, role: "agent", text: "Your one-time reminder has been saved." }]);
+      setMessages((current) => [...current, { id: `local-agent-${Date.now()}`, role: "agent", text: "Your reminder has been saved." }]);
       setOneTimeDraft(emptyOneTimeDraft);
       setAgentResponse(null);
     } catch (error) {
@@ -279,7 +279,7 @@ export default function App() {
               </>)}
             {agentResponse?.action === "propose_one_time_item" && (<>
               <View style={styles.planReviewCard}>
-                <Text style={styles.planReviewTitle}>Review one-time reminder</Text>
+                <Text style={styles.planReviewTitle}>Review reminder</Text>
                 <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>Name</Text><Text style={styles.planReviewValue}>{oneTimeDraft.title ?? "Not set"}</Text></View>
                 <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>Type</Text><Text style={styles.planReviewValue}>{oneTimeDraft.itemType ?? "Not set"}</Text></View>
                 <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>When</Text><Text style={styles.planReviewValue}>{formatDraftDate(oneTimeDraft.scheduledAt)}</Text></View>
