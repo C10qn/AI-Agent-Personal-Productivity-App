@@ -70,6 +70,12 @@ agentIntakeRouter.post("/", (request, response, next) => {
     content: string;
     createdAt: string;
   }> = [];
+  let previousReminderDetails: Array<{
+    title: string;
+    itemType: "task" | "appointment" | "payment";
+    notes: string;
+    scheduledAt: string;
+  }> = [];
 
   if (!isAgentDemoMode()) {
     const authenticatedRequest = request as AuthenticatedRequest;
@@ -149,6 +155,33 @@ agentIntakeRouter.post("/", (request, response, next) => {
         createdAt: storedMessage.created_at,
       }));
     }
+
+    const { data: savedReminders, error: savedRemindersError } = await createSupabaseClient(
+      authenticatedRequest.auth.accessToken,
+    )
+      .from("one_time_items")
+      .select("title, item_type, notes, scheduled_at")
+      .eq("user_id", authenticatedRequest.auth.userId)
+      .not("notes", "is", null)
+      .order("scheduled_at", { ascending: false })
+      .limit(40);
+
+    if (savedRemindersError) {
+      // Reusing details is optional; new reminders must still work if this
+      // table or its migration is not available yet.
+      console.warn("Previous reminder details could not be loaded for agent context.");
+    } else {
+      previousReminderDetails = (savedReminders ?? []).flatMap((reminder) => (
+        reminder.notes && ["task", "appointment", "payment"].includes(reminder.item_type)
+          ? [{
+              title: reminder.title,
+              itemType: reminder.item_type as "task" | "appointment" | "payment",
+              notes: reminder.notes,
+              scheduledAt: reminder.scheduled_at,
+            }]
+          : []
+      ));
+    }
   }
 
   if (!isAgentDemoMode()) {
@@ -172,6 +205,7 @@ agentIntakeRouter.post("/", (request, response, next) => {
       existingPlans,
       eligibleOccurrences,
       recentConversation,
+      previousReminderDetails,
     });
 
     if (!isAgentDemoMode()) {

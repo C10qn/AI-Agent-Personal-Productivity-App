@@ -134,6 +134,13 @@ type ExistingOccurrence = {
   dueDay: number | null;
 };
 
+type PreviousReminderDetails = {
+  title: string;
+  itemType: "task" | "appointment" | "payment";
+  notes: string;
+  scheduledAt: string;
+};
+
 type RecentConversationMessage = {
   role: "user" | "agent";
   content: string;
@@ -163,7 +170,40 @@ function dateKey({ year, month, day }: { year: number; month: number; day: numbe
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
-export function buildClearOneTimeReminder(message: string, now = new Date()): AgentIntakeOutput | null {
+function detailQuestionForReminder(draft: Pick<OneTimeItemDraft, "title" | "itemType">) {
+  const lowerTitle = draft.title?.toLowerCase() ?? "";
+  if (/\b(?:med|medicine|medication)\b/.test(lowerTitle)) {
+    return "What medication are you taking? You can also include the dose or instructions, such as ‘after food’.";
+  }
+
+  if (draft.itemType === "appointment" || /\b(?:doctor|clinic|appointment)\b/.test(lowerTitle)) {
+    return "What is the appointment for, and where will it be?";
+  }
+
+  return "What would you like me to remember about this? You can include any useful details.";
+}
+
+function normalizeReminderTitle(title: string) {
+  return title.toLowerCase().replace(/\b(?:a|an|the)\b/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+function findPreviousReminderDetails(
+  draft: Pick<OneTimeItemDraft, "title" | "itemType">,
+  previousReminderDetails: PreviousReminderDetails[],
+) {
+  if (!draft.title || !draft.itemType) return null;
+  const normalizedTitle = normalizeReminderTitle(draft.title);
+  return previousReminderDetails.find((previous) => (
+    previous.itemType === draft.itemType
+    && normalizeReminderTitle(previous.title) === normalizedTitle
+  )) ?? null;
+}
+
+export function buildClearOneTimeReminder(
+  message: string,
+  now = new Date(),
+  previousReminderDetails: PreviousReminderDetails[] = [],
+): AgentIntakeOutput | null {
   const match = message.trim().match(
     /^(?:(?:please\s+)?remind me\s+(?:to\s+)?|(?:and\s+)?i have\s+(?:an?\s+)?)(.+?)\s+(?:(today|tomorrow|later)\s+)?(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\.?$/i,
   );
@@ -190,31 +230,78 @@ export function buildClearOneTimeReminder(message: string, now = new Date()): Ag
   const isMedicine = /\b(?:med|medicine|medication)\b/.test(lowerTitle);
   const isAppointment = /\b(?:doctor|clinic|appointment)\b/.test(lowerTitle);
   const itemType = isAppointment ? "appointment" : "task";
-  const detailQuestion = isMedicine
-    ? "What medication are you taking? You can also include the dose or instructions, such as ‘after food’."
-    : isAppointment
-      ? "What is the appointment for, and where will it be?"
-      : "What would you like me to remember about this? You can include any useful details.";
+  const draft: OneTimeItemDraft = { title, itemType, scheduledAt, notes: null, reminderOffsets: [0] };
+  const previousDetails = findPreviousReminderDetails(draft, previousReminderDetails);
+
+  if (previousDetails) {
+    const comparison = itemType === "appointment" ? "same kind of appointment" : "same kind of reminder";
+    return {
+      action: "ask_question",
+      question: `I found a previous ${title} with these details: “${previousDetails.notes}”. Is this the ${comparison}?`,
+      field: "notes",
+      options: [
+        { label: "Yes, use these details", value: "Yes, use these details" },
+        { label: "No, add new details", value: "No, add new details" },
+      ],
+      allowFreeText: true,
+      occurrenceId: null,
+      deferDays: null,
+      draft: emptyAgentDraft,
+      oneTimeDraft: draft,
+    };
+  }
 
   return {
     action: "ask_question",
-    question: detailQuestion,
+    question: detailQuestionForReminder(draft),
     field: "notes",
     options: [],
     allowFreeText: true,
     occurrenceId: null,
     deferDays: null,
     draft: emptyAgentDraft,
-    oneTimeDraft: { title, itemType, scheduledAt, notes: null, reminderOffsets: [0] },
+    oneTimeDraft: draft,
   };
 }
 
 export function completePendingReminderDetails(
   draft: OneTimeItemDraft,
   message: string,
+  previousReminderDetails: PreviousReminderDetails[] = [],
 ): AgentIntakeOutput | null {
   if (!draft.title || !draft.itemType || !draft.scheduledAt || draft.notes !== null) return null;
-  const details = /^(?:skip|no|none)$/i.test(message.trim()) ? null : message.trim();
+  const answer = message.trim();
+  const previousDetails = findPreviousReminderDetails(draft, previousReminderDetails);
+
+  if (previousDetails && /^(?:yes|yes,?\s*use\s+these\s+details)$/i.test(answer)) {
+    return {
+      action: "propose_one_time_item",
+      question: `Here is what I’ll remember: ${draft.title}. ${previousDetails.notes} Does this look right?`,
+      field: null,
+      options: [],
+      allowFreeText: true,
+      occurrenceId: null,
+      deferDays: null,
+      draft: emptyAgentDraft,
+      oneTimeDraft: { ...draft, notes: previousDetails.notes },
+    };
+  }
+
+  if (previousDetails && /^(?:no|no,?\s*add\s+new\s+details)$/i.test(answer)) {
+    return {
+      action: "ask_question",
+      question: detailQuestionForReminder(draft),
+      field: "notes",
+      options: [],
+      allowFreeText: true,
+      occurrenceId: null,
+      deferDays: null,
+      draft: emptyAgentDraft,
+      oneTimeDraft: draft,
+    };
+  }
+
+  const details = /^(?:skip|no|none)$/i.test(answer) ? null : answer;
   const lowerTitle = draft.title.toLowerCase();
   const isMedicine = /\b(?:med|medicine|medication)\b/.test(lowerTitle);
   const notes = details
@@ -443,6 +530,7 @@ function buildAgentInput(input: {
   existingPlans: ExistingPlan[];
   eligibleOccurrences: ExistingOccurrence[];
   recentConversation: RecentConversationMessage[];
+  previousReminderDetails: PreviousReminderDetails[];
 }) {
   return JSON.stringify({
     currentTime: new Date().toISOString(),
@@ -453,6 +541,7 @@ function buildAgentInput(input: {
     eligibleOccurrences: input.eligibleOccurrences,
     deferralSafetyGuidance: buildDeferralSafetyGuidance(input.message, input.eligibleOccurrences),
     recentConversation: input.recentConversation,
+    previousReminderDetails: input.previousReminderDetails,
   });
 }
 
@@ -463,6 +552,7 @@ async function createOpenAiResponse(input: {
   existingPlans: ExistingPlan[];
   eligibleOccurrences: ExistingOccurrence[];
   recentConversation: RecentConversationMessage[];
+  previousReminderDetails: PreviousReminderDetails[];
 }) {
   const apiKey = process.env.OPENAI_API_KEY;
 
@@ -500,6 +590,7 @@ async function createOpenRouterResponse(input: {
   existingPlans: ExistingPlan[];
   eligibleOccurrences: ExistingOccurrence[];
   recentConversation: RecentConversationMessage[];
+  previousReminderDetails: PreviousReminderDetails[];
 }) {
   const apiKey = process.env.OPENROUTER_API_KEY;
 
@@ -571,11 +662,16 @@ export async function createAgentIntakeResponse(input: {
   existingPlans: ExistingPlan[];
   eligibleOccurrences: ExistingOccurrence[];
   recentConversation: RecentConversationMessage[];
+  previousReminderDetails: PreviousReminderDetails[];
 }) {
-  const completedPendingReminder = completePendingReminderDetails(input.oneTimeDraft, input.message);
+  const completedPendingReminder = completePendingReminderDetails(
+    input.oneTimeDraft,
+    input.message,
+    input.previousReminderDetails,
+  );
   if (completedPendingReminder) return completedPendingReminder;
 
-  const clearOneTimeReminder = buildClearOneTimeReminder(input.message);
+  const clearOneTimeReminder = buildClearOneTimeReminder(input.message, new Date(), input.previousReminderDetails);
   if (clearOneTimeReminder) return clearOneTimeReminder;
 
   const provider = process.env.AI_PROVIDER ?? "openai";

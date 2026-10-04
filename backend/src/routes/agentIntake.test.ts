@@ -126,4 +126,30 @@ describe("agent intake response", () => {
         oneTimeDraft: { title: "doctor appointment", itemType: "appointment" },
       });
   });
+
+  it("offers to reuse matching saved appointment details before asking again", () => {
+    const previousDetails = [{
+      title: "doctor appointment",
+      itemType: "appointment" as const,
+      notes: "Appointment details: Dermatology consultation at City Clinic.",
+      scheduledAt: "2026-09-10T10:00:00+08:00",
+    }];
+    const response = buildClearOneTimeReminder(
+      "I have a doctor appointment tomorrow at 10 AM.",
+      new Date("2026-10-04T03:00:00.000Z"),
+      previousDetails,
+    );
+
+    expect(response).toMatchObject({
+      action: "ask_question",
+      question: "I found a previous doctor appointment with these details: “Appointment details: Dermatology consultation at City Clinic.”. Is this the same kind of appointment?",
+      options: [{ label: "Yes, use these details" }, { label: "No, add new details" }],
+    });
+
+    expect(completePendingReminderDetails(response?.oneTimeDraft ?? emptyOneTimeItemDraft, "Yes, use these details", previousDetails))
+      .toMatchObject({
+        action: "propose_one_time_item",
+        oneTimeDraft: { notes: "Appointment details: Dermatology consultation at City Clinic." },
+      });
+  });
 });
