@@ -40,8 +40,9 @@ export type ConversationMessage = {
 
 export type DashboardReminder = {
   id: string;
+  source: "recurring" | "single";
   title: string;
-  planType: "payment" | "activity" | "agent_task";
+  planType: "payment" | "activity" | "agent_task" | "task" | "appointment";
   amount: number | string | null;
   currency: string | null;
   dueDay: number | null;
@@ -146,4 +147,16 @@ export async function confirmOneTimeItem(accessToken: string, oneTimeDraft: OneT
     confirmed: true,
     draft: oneTimeDraft,
   });
+}
+
+export async function completeDashboardReminder(accessToken: string, reminder: DashboardReminder) {
+  return request(`/api/v1/reminders/${reminder.source}/${reminder.id}/complete`, accessToken, {});
+}
+
+export async function rescheduleDashboardReminder(
+  accessToken: string,
+  reminder: DashboardReminder,
+  scheduledAt: string,
+) {
+  return request(`/api/v1/reminders/${reminder.source}/${reminder.id}/reschedule`, accessToken, { scheduledAt });
 }

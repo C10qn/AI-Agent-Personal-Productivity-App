@@ -59,6 +59,7 @@ dashboardRouter.get("/", requireAuthenticatedUser, async (request, response) => 
     return plan
       ? [{
           id: occurrence.id,
+          source: "recurring" as const,
           title: plan.title,
           planType: plan.plan_type,
           amount: plan.amount,
@@ -87,6 +88,7 @@ dashboardRouter.get("/", requireAuthenticatedUser, async (request, response) => 
 
   const oneTimeReminders = (oneTimeItems ?? []).map((item) => ({
     id: item.id,
+    source: "single" as const,
     title: item.title,
     planType: item.item_type,
     amount: null,
@@ -101,6 +103,6 @@ dashboardRouter.get("/", requireAuthenticatedUser, async (request, response) => 
 
   response.json({
     today: allReminders.filter((reminder) => reminder.effectiveFor < end),
-    upcoming: allReminders,
+    upcoming: allReminders.filter((reminder) => reminder.effectiveFor >= end),
   });
 });

@@ -15,11 +15,13 @@ import type { Session } from "@supabase/supabase-js";
 
 import {
   askAgent,
+  completeDashboardReminder,
   confirmOccurrenceDeferral,
   confirmOneTimeItem,
   confirmRecurringPlan,
   loadDashboard,
   loadConversationMessages,
+  rescheduleDashboardReminder,
   type AgentDraft,
   type AgentResponse,
   type DashboardData,
@@ -80,6 +82,12 @@ function formatReminderDetails(reminder: DashboardReminder) {
   return `${formatReminderDate(reminder.effectiveFor)}${payment}${dueDay}${deferred}`;
 }
 
+function tomorrowDateInput() {
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  return `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, "0")}-${String(tomorrow.getDate()).padStart(2, "0")}`;
+}
+
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [message, setMessage] = useState("");
@@ -87,6 +95,9 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>("agent");
   const [dashboard, setDashboard] = useState<DashboardData>({ today: [], upcoming: [] });
   const [dashboardError, setDashboardError] = useState<string | null>(null);
+  const [dashboardActionId, setDashboardActionId] = useState<string | null>(null);
+  const [rescheduleReminder, setRescheduleReminder] = useState<DashboardReminder | null>(null);
+  const [rescheduleDate, setRescheduleDate] = useState("");
   const [draft, setDraft] = useState<AgentDraft>(emptyDraft);
   const [oneTimeDraft, setOneTimeDraft] = useState<OneTimeItemDraft>(emptyOneTimeDraft);
   const [agentResponse, setAgentResponse] = useState<AgentResponse | null>(null);
@@ -127,6 +138,72 @@ export default function App() {
         setDashboardError(error instanceof Error ? error.message : "Dashboard could not be loaded.");
       });
   }, [screen, session]);
+
+  async function refreshDashboard() {
+    if (!session) return;
+    setDashboardError(null);
+    try {
+      setDashboard(await loadDashboard(session.access_token));
+    } catch (error) {
+      setDashboardError(error instanceof Error ? error.message : "Dashboard could not be loaded.");
+    }
+  }
+
+  async function completeReminder(reminder: DashboardReminder) {
+    if (!session) return;
+    const actionId = `${reminder.source}-${reminder.id}`;
+    setDashboardActionId(actionId);
+    setDashboardError(null);
+    try {
+      await completeDashboardReminder(session.access_token, reminder);
+      await refreshDashboard();
+    } catch (error) {
+      setDashboardError(error instanceof Error ? error.message : "The reminder could not be completed.");
+    } finally {
+      setDashboardActionId(null);
+    }
+  }
+
+  async function rescheduleReminderTo(reminder: DashboardReminder, scheduledAt: string) {
+    if (!session || !scheduledAt.trim()) return;
+    const actionId = `${reminder.source}-${reminder.id}`;
+    setDashboardActionId(actionId);
+    setDashboardError(null);
+    try {
+      await rescheduleDashboardReminder(session.access_token, reminder, scheduledAt.trim());
+      setRescheduleReminder(null);
+      setRescheduleDate("");
+      await refreshDashboard();
+    } catch (error) {
+      setDashboardError(error instanceof Error ? error.message : "The reminder could not be rescheduled.");
+    } finally {
+      setDashboardActionId(null);
+    }
+  }
+
+  function renderReminderCard(reminder: DashboardReminder) {
+    const actionId = `${reminder.source}-${reminder.id}`;
+    const isUpdating = dashboardActionId === actionId;
+    const isRescheduling = rescheduleReminder?.source === reminder.source && rescheduleReminder.id === reminder.id;
+
+    return (
+      <View key={actionId} style={styles.reminderCard}>
+        <Text style={styles.reminderType}>{reminder.planType === "payment" ? "PAYMENT" : "REMINDER"}</Text>
+        <Text style={styles.reminderTitle}>{reminder.title}</Text>
+        <Text style={styles.reminderDetail}>{formatReminderDetails(reminder)}</Text>
+        <View style={styles.reminderActions}>
+          <Pressable disabled={isUpdating} onPress={() => completeReminder(reminder)} style={styles.completeAction}><Text style={styles.completeActionText}>Complete</Text></Pressable>
+          <Pressable disabled={isUpdating} onPress={() => rescheduleReminderTo(reminder, tomorrowDateInput())} style={styles.secondaryAction}><Text style={styles.secondaryActionText}>Tomorrow</Text></Pressable>
+          <Pressable disabled={isUpdating} onPress={() => { setRescheduleReminder(reminder); setRescheduleDate(""); }} style={styles.secondaryAction}><Text style={styles.secondaryActionText}>Change date</Text></Pressable>
+        </View>
+        {isRescheduling && <View style={styles.rescheduleRow}>
+          <TextInput autoCapitalize="none" onChangeText={setRescheduleDate} placeholder="YYYY-MM-DD or date-time" style={styles.rescheduleInput} value={rescheduleDate} />
+          <Pressable disabled={isUpdating || !rescheduleDate.trim()} onPress={() => rescheduleReminderTo(reminder, rescheduleDate)} style={styles.saveDateAction}><Text style={styles.primaryButtonText}>Save</Text></Pressable>
+        </View>}
+        {isUpdating && <ActivityIndicator color="#4355c5" size="small" />}
+      </View>
+    );
+  }
 
   async function sendToAgent(text: string) {
     const trimmedMessage = text.trim();
@@ -219,22 +296,10 @@ export default function App() {
             <Text style={styles.sectionTitle}>Today</Text>
             {dashboardError && <Text style={styles.errorText}>{dashboardError}</Text>}
             {!dashboardError && dashboard.today.length === 0 && <Text style={styles.emptyCard}>No reminders scheduled for today.</Text>}
-            {dashboard.today.map((reminder) => (
-              <View key={reminder.id} style={styles.reminderCard}>
-                <Text style={styles.reminderType}>{reminder.planType === "payment" ? "PAYMENT" : "REMINDER"}</Text>
-                <Text style={styles.reminderTitle}>{reminder.title}</Text>
-                <Text style={styles.reminderDetail}>{formatReminderDetails(reminder)}</Text>
-              </View>
-            ))}
+            {dashboard.today.map(renderReminderCard)}
             <Text style={styles.sectionTitle}>All upcoming reminders</Text>
             {!dashboardError && dashboard.upcoming.length === 0 && <Text style={styles.emptyCard}>Your agent has not created any upcoming reminders yet.</Text>}
-            {dashboard.upcoming.map((reminder) => (
-              <View key={reminder.id} style={styles.reminderCard}>
-                <Text style={styles.reminderType}>{reminder.planType === "payment" ? "PAYMENT" : "REMINDER"}</Text>
-                <Text style={styles.reminderTitle}>{reminder.title}</Text>
-                <Text style={styles.reminderDetail}>{formatReminderDetails(reminder)}</Text>
-              </View>
-            ))}
+            {dashboard.upcoming.map(renderReminderCard)}
           </>) : (<>
             {messages.length === 0 && <Text style={styles.hint}>Try: “I need to pay rent for the next two years.”</Text>}
             {messages.map((item) => (
@@ -329,6 +394,10 @@ const styles = StyleSheet.create({
   reminderType: { color: "#4d5dcd", fontSize: 11, fontWeight: "800", letterSpacing: 1 },
   reminderTitle: { color: "#19213f", fontSize: 17, fontWeight: "800" },
   reminderDetail: { color: "#65708a", fontSize: 14, lineHeight: 20 },
+  reminderActions: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 5 },
+  completeAction: { backgroundColor: "#269b70", borderRadius: 8, paddingHorizontal: 11, paddingVertical: 8 }, completeActionText: { color: "#ffffff", fontSize: 13, fontWeight: "700" },
+  secondaryAction: { backgroundColor: "#e9ebff", borderRadius: 8, paddingHorizontal: 11, paddingVertical: 8 }, secondaryActionText: { color: "#3647ad", fontSize: 13, fontWeight: "700" },
+  rescheduleRow: { alignItems: "center", flexDirection: "row", gap: 8, marginTop: 4 }, rescheduleInput: { backgroundColor: "#f2f3f8", borderRadius: 8, flex: 1, fontSize: 13, padding: 10 }, saveDateAction: { backgroundColor: "#4355c5", borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10 },
   planReviewCard: { backgroundColor: "#ffffff", borderColor: "#d8dcec", borderRadius: 12, borderWidth: 1, gap: 9, padding: 16 },
   planReviewTitle: { color: "#19213f", fontSize: 17, fontWeight: "800", marginBottom: 3 },
   planReviewRow: { flexDirection: "row", gap: 16, justifyContent: "space-between" },
