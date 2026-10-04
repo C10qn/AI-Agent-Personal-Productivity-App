@@ -79,12 +79,13 @@ export const agentIntakeOutputSchema = z.object({
   options: z.array(agentOptionSchema).max(4),
   allowFreeText: z.boolean(),
   occurrenceId: z.string().uuid().nullable().default(null),
+  reminderSource: z.enum(["recurring", "single"]).nullable().optional(),
   deferDays: z.number().int().min(1).max(31).nullable().default(null),
   draft: agentDraftSchema,
   oneTimeDraft: oneTimeItemDraftSchema,
 }).superRefine((response, context) => {
   if (response.action === "propose_defer_occurrence") {
-    if (!response.occurrenceId || !response.deferDays) {
+    if (!response.occurrenceId || !response.reminderSource || !response.deferDays) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
         message: "A deferral proposal requires an occurrence and number of days.",
@@ -100,7 +101,7 @@ export const agentIntakeOutputSchema = z.object({
     return;
   }
 
-  if (response.occurrenceId !== null || response.deferDays !== null) {
+  if (response.occurrenceId !== null || response.reminderSource !== null && response.reminderSource !== undefined || response.deferDays !== null) {
     context.addIssue({
       code: z.ZodIssueCode.custom,
       message: "Only a deferral proposal may include occurrence data.",
@@ -134,6 +135,13 @@ type ExistingOccurrence = {
   dueDay: number | null;
 };
 
+type ExistingSingleReminder = {
+  id: string;
+  title: string;
+  scheduledAt: string;
+  status: string;
+};
+
 type PreviousReminderDetails = {
   title: string;
   itemType: "task" | "appointment" | "payment";
@@ -153,6 +161,81 @@ function requestedDeferralDays(message: string) {
   const match = message.match(/\b(?:after|in)\s+(\d{1,2})\s+days?\b|\b(\d{1,2})\s+days?\s+later\b/i);
   const days = Number(match?.[1] ?? match?.[2]);
   return Number.isInteger(days) && days >= 1 && days <= 31 ? days : null;
+}
+
+function meaningfulWords(value: string) {
+  const ignored = new Set(["i", "me", "my", "the", "a", "an", "to", "for", "of", "it", "this", "that", "forgot", "forget", "remind", "reminder", "move", "today", "tomorrow", "after", "later", "days", "day"]);
+  return value.toLowerCase().match(/[a-z0-9]+/g)?.filter((word) => !ignored.has(word) && word.length > 2) ?? [];
+}
+
+export function buildShortTermDeferral(
+  message: string,
+  reminders: ExistingSingleReminder[],
+): AgentIntakeOutput | null {
+  const deferDays = requestedDeferralDays(message);
+  const mentionsForgottenReminder = /\b(?:forgot|forget|missed)\b/i.test(message);
+  if (!deferDays && !mentionsForgottenReminder) return null;
+
+  const messageWords = meaningfulWords(message);
+  const matches = reminders
+    .map((reminder) => ({
+      reminder,
+      score: meaningfulWords(reminder.title).filter((word) => messageWords.includes(word)).length,
+    }))
+    .filter(({ score }) => score > 0)
+    .sort((left, right) => right.score - left.score);
+
+  if (matches.length === 0) return null;
+  const [bestMatch] = matches;
+  if (matches.length > 1 && matches[1].score === bestMatch.score) {
+    return {
+      action: "ask_question",
+      question: "Which reminder would you like to move?",
+      field: null,
+      options: matches.slice(0, 4).map(({ reminder }) => ({
+        label: reminder.title,
+        value: `Move ${reminder.title} to tomorrow`,
+      })),
+      allowFreeText: true,
+      occurrenceId: null,
+      reminderSource: null,
+      deferDays: null,
+      draft: emptyAgentDraft,
+      oneTimeDraft: emptyOneTimeItemDraft,
+    };
+  }
+
+  if (!deferDays) {
+    return {
+      action: "ask_question",
+      question: `I found your reminder for ${bestMatch.reminder.title}. Would you like me to move it to tomorrow?`,
+      field: null,
+      options: [
+        { label: "Move to tomorrow", value: `Move ${bestMatch.reminder.title} to tomorrow` },
+        { label: "Keep its current time", value: "Keep its current time" },
+      ],
+      allowFreeText: true,
+      occurrenceId: null,
+      reminderSource: null,
+      deferDays: null,
+      draft: emptyAgentDraft,
+      oneTimeDraft: emptyOneTimeItemDraft,
+    };
+  }
+
+  const dayLabel = deferDays === 1 ? "tomorrow" : `in ${deferDays} days`;
+  return {
+    action: "propose_defer_occurrence",
+    question: `Move your reminder for ${bestMatch.reminder.title} to ${dayLabel}?`,
+    field: null,
+    options: [],
+    allowFreeText: true,
+    occurrenceId: bestMatch.reminder.id,
+    reminderSource: "single",
+    deferDays,
+    draft: emptyAgentDraft,
+    oneTimeDraft: emptyOneTimeItemDraft,
+  };
 }
 
 function malaysiaDateParts(value: string) {
@@ -365,7 +448,7 @@ const responseFormat = {
   schema: {
     type: "object",
     additionalProperties: false,
-    required: ["action", "question", "field", "options", "allowFreeText", "occurrenceId", "deferDays", "draft", "oneTimeDraft"],
+    required: ["action", "question", "field", "options", "allowFreeText", "occurrenceId", "reminderSource", "deferDays", "draft", "oneTimeDraft"],
     properties: {
       action: {
         type: "string",
@@ -417,6 +500,7 @@ const responseFormat = {
       },
       allowFreeText: { type: "boolean" },
       occurrenceId: { type: ["string", "null"] },
+      reminderSource: { anyOf: [{ type: "string", enum: ["recurring", "single"] }, { type: "null" }] },
       deferDays: { type: ["integer", "null"] },
       draft: {
         type: "object",
@@ -476,16 +560,16 @@ For a reminder that happens once, collect its title and scheduled date/time. ite
 For a recurring payment, collect title, amount, currency, frequency, start date, due day when relevant, and end date or duration.
 For an activity, collect title, frequency, start date, and a reminder preference.
 When all essential details are known, return propose_recurring_plan and a concise confirmation question. Never claim that anything has been saved.
-For a request such as "I forgot to pay today" or "remind me after 5 days", identify the one matching eligible occurrence. If there is more than one plausible match, ask the user which one. Set deferDays to the requested positive number of days (use 1 for "tomorrow"). deferralSafetyGuidance is calculated by the app and is authoritative: if its matching occurrence says isAfterDueDate is true, return ask_question first. Explain the risk using its requestedDate and dueDate and offer 2 to 4 choices including a date before or on the deadline and the requested late date. dueDay is a deadline reference only; it does not determine the recurring schedule. Only return propose_defer_occurrence after the user chooses. Set occurrenceId to its supplied ID and deferDays to the selected number; ask for confirmation. Never claim that anything has been saved or deferred.
-For a conversation-only question, return answer_conversation with a concise answer. Set field, occurrenceId, and deferDays to null, options to an empty array, allowFreeText to true, and leave both drafts unchanged.
+For a request such as "I forgot to pay today", "I forgot to take my medicine", or "remind me after 5 days", identify the one matching item from eligibleOccurrences or eligibleSingleReminders. If the user says they forgot but does not give a new date, ask whether they want it moved to tomorrow. If there is more than one plausible match, ask the user which one. Set deferDays to the requested positive number of days (use 1 for "tomorrow"). For a recurring occurrence, deferralSafetyGuidance is calculated by the app and is authoritative: if its matching occurrence says isAfterDueDate is true, return ask_question first. Explain the risk using its requestedDate and dueDate and offer 2 to 4 choices including a date before or on the deadline and the requested late date. dueDay is a deadline reference only; it does not determine the recurring schedule. Only return propose_defer_occurrence after the user chooses. Set occurrenceId to its supplied ID, reminderSource to recurring or single, and deferDays to the selected number; ask for confirmation. Never claim that anything has been saved or deferred.
+For a conversation-only question, return answer_conversation with a concise answer. Set field, occurrenceId, reminderSource, and deferDays to null, options to an empty array, allowFreeText to true, and leave both drafts unchanged.
 If the request is outside these intents, return cannot_help with an explanation.`;
 
 const openRouterOutputInstructions = `Return only one JSON object. Do not include a JSON schema, Markdown, or explanatory text outside the object.
-The object must have exactly these keys: action, question, field, options, allowFreeText, occurrenceId, deferDays, draft, oneTimeDraft.
+The object must have exactly these keys: action, question, field, options, allowFreeText, occurrenceId, reminderSource, deferDays, draft, oneTimeDraft.
 action must be ask_question, propose_recurring_plan, propose_one_time_item, propose_defer_occurrence, answer_conversation, or cannot_help.
 field must be title, planType, amount, currency, frequency, startsAt, endsAt, dueDay, reminderOffsets, calendarSyncEnabled, itemType, scheduledAt, notes, or null.
 options is an array of zero to four objects, each with a label and value string.
-occurrenceId must be an eligible occurrence ID when action is propose_defer_occurrence; otherwise it must be null. deferDays must be a whole number from 1 to 31 when action is propose_defer_occurrence; otherwise it must be null.
+occurrenceId must be an eligible occurrence ID or eligible single reminder ID when action is propose_defer_occurrence; reminderSource must be recurring or single for that action and null otherwise. deferDays must be a whole number from 1 to 31 when action is propose_defer_occurrence; otherwise it must be null.
 draft must have exactly these keys: title, planType, amount, currency, frequency, startsAt, endsAt, dueDay, reminderOffsets, calendarSyncEnabled.
 oneTimeDraft must have exactly these keys: title, itemType, scheduledAt, notes, reminderOffsets.
 draft.planType must be payment, activity, or null. draft.frequency must be daily, weekly, monthly, yearly, custom, or null.
@@ -563,6 +647,7 @@ function buildAgentInput(input: {
   oneTimeDraft: OneTimeItemDraft;
   existingPlans: ExistingPlan[];
   eligibleOccurrences: ExistingOccurrence[];
+  eligibleSingleReminders: ExistingSingleReminder[];
   recentConversation: RecentConversationMessage[];
   previousReminderDetails: PreviousReminderDetails[];
 }) {
@@ -573,6 +658,7 @@ function buildAgentInput(input: {
     currentOneTimeDraft: input.oneTimeDraft,
     existingRecurringPlans: input.existingPlans,
     eligibleOccurrences: input.eligibleOccurrences,
+    eligibleSingleReminders: input.eligibleSingleReminders,
     deferralSafetyGuidance: buildDeferralSafetyGuidance(input.message, input.eligibleOccurrences),
     recentConversation: input.recentConversation,
     previousReminderDetails: input.previousReminderDetails,
@@ -585,6 +671,7 @@ async function createOpenAiResponse(input: {
   oneTimeDraft: OneTimeItemDraft;
   existingPlans: ExistingPlan[];
   eligibleOccurrences: ExistingOccurrence[];
+  eligibleSingleReminders: ExistingSingleReminder[];
   recentConversation: RecentConversationMessage[];
   previousReminderDetails: PreviousReminderDetails[];
 }) {
@@ -623,6 +710,7 @@ async function createOpenRouterResponse(input: {
   oneTimeDraft: OneTimeItemDraft;
   existingPlans: ExistingPlan[];
   eligibleOccurrences: ExistingOccurrence[];
+  eligibleSingleReminders: ExistingSingleReminder[];
   recentConversation: RecentConversationMessage[];
   previousReminderDetails: PreviousReminderDetails[];
 }) {
@@ -695,9 +783,13 @@ export async function createAgentIntakeResponse(input: {
   oneTimeDraft: OneTimeItemDraft;
   existingPlans: ExistingPlan[];
   eligibleOccurrences: ExistingOccurrence[];
+  eligibleSingleReminders: ExistingSingleReminder[];
   recentConversation: RecentConversationMessage[];
   previousReminderDetails: PreviousReminderDetails[];
 }) {
+  const shortTermDeferral = buildShortTermDeferral(input.message, input.eligibleSingleReminders);
+  if (shortTermDeferral) return shortTermDeferral;
+
   const completedPendingReminder = completePendingReminderDetails(
     input.oneTimeDraft,
     input.message,

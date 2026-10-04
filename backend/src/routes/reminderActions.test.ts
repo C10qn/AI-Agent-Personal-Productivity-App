@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { reminderActionParamsSchema, reminderRescheduleSchema } from "./reminderActions.js";
+import { reminderActionParamsSchema, reminderDeferSchema, reminderRescheduleSchema } from "./reminderActions.js";
 
 describe("reminder dashboard actions", () => {
   it("accepts a valid reminder source and ID", () => {
@@ -16,5 +16,10 @@ describe("reminder dashboard actions", () => {
     if (result.success) {
       expect(result.data.scheduledAt).toBe("2026-10-08T00:00:00+08:00");
     }
+  });
+
+  it("accepts a safe number of days to defer a reminder", () => {
+    expect(reminderDeferSchema.safeParse({ deferDays: 1 }).success).toBe(true);
+    expect(reminderDeferSchema.safeParse({ deferDays: 0 }).success).toBe(false);
   });
 });

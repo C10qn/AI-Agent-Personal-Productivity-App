@@ -18,6 +18,7 @@ export type AgentResponse = {
   options: Array<{ label: string; value: string }>;
   allowFreeText: boolean;
   occurrenceId: string | null;
+  reminderSource?: "recurring" | "single" | null;
   deferDays: number | null;
   draft: AgentDraft;
   oneTimeDraft: OneTimeItemDraft;
@@ -159,4 +160,13 @@ export async function rescheduleDashboardReminder(
   scheduledAt: string,
 ) {
   return request(`/api/v1/reminders/${reminder.source}/${reminder.id}/reschedule`, accessToken, { scheduledAt });
+}
+
+export async function deferDashboardReminder(
+  accessToken: string,
+  source: "recurring" | "single",
+  id: string,
+  deferDays: number,
+) {
+  return request(`/api/v1/reminders/${source}/${id}/defer`, accessToken, { deferDays });
 }

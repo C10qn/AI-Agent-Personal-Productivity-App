@@ -65,6 +65,12 @@ agentIntakeRouter.post("/", (request, response, next) => {
     status: string;
     dueDay: number | null;
   }> = [];
+  let eligibleSingleReminders: Array<{
+    id: string;
+    title: string;
+    scheduledAt: string;
+    status: string;
+  }> = [];
   let recentConversation: Array<{
     role: "user" | "agent";
     content: string;
@@ -135,6 +141,29 @@ agentIntakeRouter.post("/", (request, response, next) => {
         : [];
     });
 
+    const { data: singleReminders, error: singleRemindersError } = await createSupabaseClient(
+      authenticatedRequest.auth.accessToken,
+    )
+      .from("one_time_items")
+      .select("id, title, scheduled_at, status")
+      .eq("user_id", authenticatedRequest.auth.userId)
+      .eq("status", "scheduled")
+      .gte("scheduled_at", occurrenceWindowStart.toISOString())
+      .lt("scheduled_at", occurrenceWindowEnd.toISOString())
+      .order("scheduled_at", { ascending: true });
+
+    if (singleRemindersError) {
+      response.status(500).json({ message: "Eligible reminders could not be loaded." });
+      return;
+    }
+
+    eligibleSingleReminders = (singleReminders ?? []).map((reminder) => ({
+      id: reminder.id,
+      title: reminder.title,
+      scheduledAt: reminder.scheduled_at,
+      status: reminder.status,
+    }));
+
     const { data: storedMessages, error: historyError } = await createSupabaseClient(
       authenticatedRequest.auth.accessToken,
     )
@@ -204,6 +233,7 @@ agentIntakeRouter.post("/", (request, response, next) => {
       oneTimeDraft: parsed.data.oneTimeDraft ?? emptyOneTimeItemDraft,
       existingPlans,
       eligibleOccurrences,
+      eligibleSingleReminders,
       recentConversation,
       previousReminderDetails,
     });

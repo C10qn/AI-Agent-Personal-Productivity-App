@@ -4,6 +4,7 @@ import {
   agentIntakeOutputSchema,
   buildDeferralSafetyGuidance,
   buildClearOneTimeReminder,
+  buildShortTermDeferral,
   completePendingReminderDetails,
   emptyAgentDraft,
   emptyOneTimeItemDraft,
@@ -55,6 +56,7 @@ describe("agent intake response", () => {
       options: [],
       allowFreeText: false,
       occurrenceId: "123e4567-e89b-12d3-a456-426614174000",
+      reminderSource: "recurring",
       deferDays: 1,
       draft: emptyAgentDraft,
       oneTimeDraft: emptyOneTimeItemDraft,
@@ -170,6 +172,26 @@ describe("agent intake response", () => {
       field: "scheduledAt",
       options: [],
       oneTimeDraft: { itemType: "appointment" },
+    });
+  });
+
+  it("asks before moving a forgotten short-term reminder, then proposes tomorrow", () => {
+    const reminders = [{
+      id: "123e4567-e89b-12d3-a456-426614174000",
+      title: "Take medicine",
+      scheduledAt: "2026-10-04T17:00:00+08:00",
+      status: "scheduled",
+    }];
+
+    expect(buildShortTermDeferral("I forgot to take my medicine today", reminders)).toMatchObject({
+      action: "ask_question",
+      question: "I found your reminder for Take medicine. Would you like me to move it to tomorrow?",
+    });
+    expect(buildShortTermDeferral("Move Take medicine to tomorrow", reminders)).toMatchObject({
+      action: "propose_defer_occurrence",
+      occurrenceId: "123e4567-e89b-12d3-a456-426614174000",
+      reminderSource: "single",
+      deferDays: 1,
     });
   });
 });

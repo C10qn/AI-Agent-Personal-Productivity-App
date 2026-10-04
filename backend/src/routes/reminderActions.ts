@@ -24,6 +24,10 @@ export const reminderRescheduleSchema = z.object({
   scheduledAt: scheduledAtSchema,
 });
 
+export const reminderDeferSchema = z.object({
+  deferDays: z.number().int().min(1).max(31),
+});
+
 export const reminderActionsRouter = Router();
 
 async function updateReminder(
@@ -86,6 +90,54 @@ reminderActionsRouter.post("/:source/:id/reschedule", requireAuthenticatedUser, 
 
   if (error) {
     response.status(500).json({ message: "The reminder could not be rescheduled." });
+    return;
+  }
+  if (!data) {
+    response.status(404).json({ message: "This reminder is no longer available." });
+    return;
+  }
+
+  response.json({ reminder: data });
+});
+
+reminderActionsRouter.post("/:source/:id/defer", requireAuthenticatedUser, async (request, response) => {
+  const params = reminderActionParamsSchema.safeParse(request.params);
+  const body = reminderDeferSchema.safeParse(request.body);
+  if (!params.success || !body.success) {
+    response.status(400).json({ message: "Choose a valid number of days to move the reminder." });
+    return;
+  }
+
+  const authenticatedRequest = request as AuthenticatedRequest;
+  const client = createSupabaseClient(authenticatedRequest.auth.accessToken);
+  const isRecurring = params.data.source === "recurring";
+  const dateColumn = isRecurring ? "effective_for" : "scheduled_at";
+  const table = isRecurring ? "plan_occurrences" : "one_time_items";
+  const { data: current, error: loadError } = await client
+    .from(table)
+    .select(`id, ${dateColumn}`)
+    .eq("id", params.data.id)
+    .eq("user_id", authenticatedRequest.auth.userId)
+    .maybeSingle();
+
+  if (loadError) {
+    response.status(500).json({ message: "The reminder could not be loaded." });
+    return;
+  }
+  if (!current) {
+    response.status(404).json({ message: "This reminder is no longer available." });
+    return;
+  }
+
+  const currentDate = new Date((current as Record<string, string>)[dateColumn]);
+  currentDate.setUTCDate(currentDate.getUTCDate() + body.data.deferDays);
+  const update = isRecurring
+    ? { status: "deferred", effective_for: currentDate.toISOString() }
+    : { status: "scheduled", scheduled_at: currentDate.toISOString() };
+  const { data, error } = await updateReminder(authenticatedRequest, params.data.source, params.data.id, update);
+
+  if (error) {
+    response.status(500).json({ message: "The reminder could not be moved." });
     return;
   }
   if (!data) {
