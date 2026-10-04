@@ -9,6 +9,7 @@ import { healthRouter } from "./routes/health.js";
 import { financialTransactionsRouter } from "./routes/financialTransactions.js";
 import { recurringPlansRouter } from "./routes/recurringPlans.js";
 import { reminderActionsRouter } from "./routes/reminderActions.js";
+import { scheduledTasksRouter } from "./routes/scheduledTasks.js";
 
 export function createApp() {
   const app = express();
@@ -23,6 +24,7 @@ export function createApp() {
   app.use("/api/v1/financial-transactions", financialTransactionsRouter);
   app.use("/api/v1/recurring-plans", recurringPlansRouter);
   app.use("/api/v1/reminders", reminderActionsRouter);
+  app.use("/api/v1/scheduled-tasks", scheduledTasksRouter);
 
   return app;
 }
