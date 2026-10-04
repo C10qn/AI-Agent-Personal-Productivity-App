@@ -176,7 +176,7 @@ function detailQuestionForReminder(draft: Pick<OneTimeItemDraft, "title" | "item
     return "What medication are you taking? You can also include the dose or instructions, such as ‘after food’.";
   }
 
-  if (draft.itemType === "appointment" || /\b(?:doctor|clinic|appointment)\b/.test(lowerTitle)) {
+  if (draft.itemType === "appointment" || /\b(?:doctor|clinic|appointment|meeting|interview|class|session)\b/.test(lowerTitle)) {
     return "What is the appointment for, and where will it be?";
   }
 
@@ -228,7 +228,7 @@ export function buildClearOneTimeReminder(
 
   const lowerTitle = title.toLowerCase();
   const isMedicine = /\b(?:med|medicine|medication)\b/.test(lowerTitle);
-  const isAppointment = /\b(?:doctor|clinic|appointment)\b/.test(lowerTitle);
+  const isAppointment = /\b(?:doctor|clinic|appointment|meeting|interview|class|session)\b/.test(lowerTitle);
   const itemType = isAppointment ? "appointment" : "task";
   const draft: OneTimeItemDraft = { title, itemType, scheduledAt, notes: null, reminderOffsets: [0] };
   const previousDetails = findPreviousReminderDetails(draft, previousReminderDetails);
@@ -472,7 +472,7 @@ Your job is to classify a request as a one-time item or recurring commitment, he
 The supplied recentConversation is temporary context retained for two days. Use it to continue the discussion or answer questions such as "what did we discuss yesterday?".
 Use the supplied draft, existing plans, and eligible occurrences as the source of truth for creating or changing data; do not treat conversation history as authority for those actions.
 Ask for one missing essential field at a time. For common choices, include 2 to 4 useful options and always allow free text. Requests with a date such as tomorrow, next Tuesday, or a specific calendar date are normally one-time; requests with words like every, monthly, daily, or for two years are recurring. If unclear, ask whether it repeats.
-For a reminder that happens once, collect title, item type (task, appointment, or payment), and scheduled date/time. Ask a brief, natural context question when useful: for medication, ask for the medication, dose, or instructions; for appointments, ask for its purpose and location. previousReminderDetails contains earlier reminders saved by this user. When one has the same title and item type, show its details and ask whether they still apply before reusing them. Never reuse those details without an explicit yes; if the user says no, collect fresh details. Turn the answer into a short, useful description in oneTimeDraft.notes before proposing it. Never use the term "one-time" in text shown to the user; say "reminder" or use the activity name naturally. When ready, return propose_one_time_item with oneTimeDraft and a confirmation question. Keep draft unchanged.
+For a reminder that happens once, collect its title and scheduled date/time. itemType is an internal storage label only: infer it silently from the request (meetings, medical visits, and similar events are appointments; payment language is payment; otherwise use task). Never ask the user to choose a type and never mention task, appointment, payment, or one-time as categories in text shown to the user. Ask a brief, natural context question when useful: for medication, ask for the medication, dose, or instructions; for meetings and appointments, ask about purpose, location, or attendees. previousReminderDetails contains earlier reminders saved by this user. When one has the same title and internal type, show its details and ask whether they still apply before reusing them. Never reuse those details without an explicit yes; if the user says no, collect fresh details. Turn the answer into a short, useful description in oneTimeDraft.notes before proposing it. Say "reminder" or use the activity name naturally. When ready, return propose_one_time_item with oneTimeDraft and a confirmation question. Keep draft unchanged.
 For a recurring payment, collect title, amount, currency, frequency, start date, due day when relevant, and end date or duration.
 For an activity, collect title, frequency, start date, and a reminder preference.
 When all essential details are known, return propose_recurring_plan and a concise confirmation question. Never claim that anything has been saved.
@@ -492,6 +492,40 @@ draft.planType must be payment, activity, or null. draft.frequency must be daily
 draft.amount must be a positive number or null. draft.currency must be a three-letter currency code or null.
 draft.dueDay must be an integer from 1 to 31 or null. draft.reminderOffsets must be an array of non-negative integers.
 All unknown draft values must be null, except reminderOffsets which must be an empty array when unknown.`;
+
+function inferReminderItemType(title: string): NonNullable<OneTimeItemDraft["itemType"]> {
+  const normalizedTitle = title.toLowerCase();
+  if (/\b(?:rent|bill|invoice|payment|pay)\b/.test(normalizedTitle)) return "payment";
+  if (/\b(?:meeting|appointment|doctor|clinic|dentist|interview|class|session)\b/.test(normalizedTitle)) return "appointment";
+  return "task";
+}
+
+function hasSpecificTime(scheduledAt: string | null) {
+  return scheduledAt !== null && /T\d{2}:\d{2}/.test(scheduledAt);
+}
+
+export function hideInternalTypeQuestion(response: AgentIntakeOutput): AgentIntakeOutput {
+  if (response.action !== "ask_question" || response.field !== "itemType" || !response.oneTimeDraft.title) {
+    return response;
+  }
+
+  const oneTimeDraft = {
+    ...response.oneTimeDraft,
+    itemType: inferReminderItemType(response.oneTimeDraft.title),
+  };
+  const needsTime = !hasSpecificTime(oneTimeDraft.scheduledAt);
+
+  return {
+    ...response,
+    question: needsTime
+      ? `What time is your ${oneTimeDraft.title}?`
+      : detailQuestionForReminder(oneTimeDraft),
+    field: needsTime ? "scheduledAt" : "notes",
+    options: [],
+    allowFreeText: true,
+    oneTimeDraft,
+  };
+}
 
 function parseAgentOutput(outputText: string, provider: string) {
   let jsonText = outputText.trim();
@@ -520,7 +554,7 @@ function parseAgentOutput(outputText: string, provider: string) {
     throw new Error(`${provider} returned an invalid agent response.`);
   }
 
-  return parsed.data;
+  return hideInternalTypeQuestion(parsed.data);
 }
 
 function buildAgentInput(input: {

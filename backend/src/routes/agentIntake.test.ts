@@ -7,6 +7,7 @@ import {
   completePendingReminderDetails,
   emptyAgentDraft,
   emptyOneTimeItemDraft,
+  hideInternalTypeQuestion,
 } from "../lib/agentIntake.js";
 
 describe("agent intake response", () => {
@@ -151,5 +152,24 @@ describe("agent intake response", () => {
         action: "propose_one_time_item",
         oneTimeDraft: { notes: "Appointment details: Dermatology consultation at City Clinic." },
       });
+  });
+
+  it("silently infers a meeting type instead of asking the user to classify it", () => {
+    expect(hideInternalTypeQuestion({
+      action: "ask_question",
+      question: "Is this a task or appointment?",
+      field: "itemType",
+      options: [{ label: "Task", value: "task" }, { label: "Appointment", value: "appointment" }],
+      allowFreeText: true,
+      occurrenceId: null,
+      deferDays: null,
+      draft: emptyAgentDraft,
+      oneTimeDraft: { title: "meeting", itemType: null, scheduledAt: null, notes: null, reminderOffsets: [] },
+    })).toMatchObject({
+      question: "What time is your meeting?",
+      field: "scheduledAt",
+      options: [],
+      oneTimeDraft: { itemType: "appointment" },
+    });
   });
 });
