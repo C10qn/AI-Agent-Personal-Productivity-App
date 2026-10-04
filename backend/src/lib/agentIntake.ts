@@ -163,6 +163,42 @@ function dateKey({ year, month, day }: { year: number; month: number; day: numbe
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
+export function buildClearOneTimeReminder(message: string, now = new Date()): AgentIntakeOutput | null {
+  const match = message.trim().match(
+    /^(?:please\s+)?remind me\s+(?:to\s+)?(.+?)\s+(?:(today|tomorrow|later)\s+)?(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\.?$/i,
+  );
+  if (!match) return null;
+
+  const [, rawTitle, relativeDay, hourText, minuteText, meridiem] = match;
+  const hour = Number(hourText);
+  const minute = minuteText ? Number(minuteText) : 0;
+  if (hour < 1 || hour > 12 || minute > 59) return null;
+
+  const malaysiaToday = malaysiaDateParts(now.toISOString());
+  const date = new Date(Date.UTC(malaysiaToday.year, malaysiaToday.month - 1, malaysiaToday.day));
+  if (relativeDay?.toLowerCase() === "tomorrow") date.setUTCDate(date.getUTCDate() + 1);
+  const hour24 = (hour % 12) + (meridiem.toLowerCase() === "pm" ? 12 : 0);
+  const scheduledAt = `${dateKey({
+    year: date.getUTCFullYear(),
+    month: date.getUTCMonth() + 1,
+    day: date.getUTCDate(),
+  })}T${String(hour24).padStart(2, "0")}:${String(minute).padStart(2, "0")}:00+08:00`;
+  const title = rawTitle.replace(/\s+/g, " ").trim();
+  if (!title) return null;
+
+  return {
+    action: "propose_one_time_item",
+    question: `I will remind you to ${title} at ${hour}:${String(minute).padStart(2, "0")} ${meridiem.toUpperCase()} ${relativeDay?.toLowerCase() === "tomorrow" ? "tomorrow" : "today"}. Does this look right?`,
+    field: null,
+    options: [],
+    allowFreeText: true,
+    occurrenceId: null,
+    deferDays: null,
+    draft: emptyAgentDraft,
+    oneTimeDraft: { title, itemType: "task", scheduledAt, notes: null, reminderOffsets: [0] },
+  };
+}
+
 export function buildDeferralSafetyGuidance(
   message: string,
   occurrences: ExistingOccurrence[],
@@ -498,6 +534,9 @@ export async function createAgentIntakeResponse(input: {
   eligibleOccurrences: ExistingOccurrence[];
   recentConversation: RecentConversationMessage[];
 }) {
+  const clearOneTimeReminder = buildClearOneTimeReminder(input.message);
+  if (clearOneTimeReminder) return clearOneTimeReminder;
+
   const provider = process.env.AI_PROVIDER ?? "openai";
 
   if (provider === "openrouter") {

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   agentIntakeOutputSchema,
   buildDeferralSafetyGuidance,
+  buildClearOneTimeReminder,
   emptyAgentDraft,
   emptyOneTimeItemDraft,
 } from "../lib/agentIntake.js";
@@ -92,5 +93,17 @@ describe("agent intake response", () => {
       dueDate: "2026-11-05",
       isAfterDueDate: true,
     }]);
+  });
+
+  it("recognizes a clear one-time medicine reminder without asking for its type", () => {
+    expect(buildClearOneTimeReminder("remind me take a med later 5 pm", new Date("2026-10-04T03:00:00.000Z")))
+      .toMatchObject({
+        action: "propose_one_time_item",
+        oneTimeDraft: {
+          title: "take a med",
+          itemType: "task",
+          scheduledAt: "2026-10-04T17:00:00+08:00",
+        },
+      });
   });
 });
