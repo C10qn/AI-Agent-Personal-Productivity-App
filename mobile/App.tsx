@@ -283,7 +283,7 @@ export default function App() {
                 <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>Name</Text><Text style={styles.planReviewValue}>{oneTimeDraft.title ?? "Not set"}</Text></View>
                 <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>Type</Text><Text style={styles.planReviewValue}>{oneTimeDraft.itemType ?? "Not set"}</Text></View>
                 <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>When</Text><Text style={styles.planReviewValue}>{formatDraftDate(oneTimeDraft.scheduledAt)}</Text></View>
-                {oneTimeDraft.notes && <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>Notes</Text><Text style={styles.planReviewValue}>{oneTimeDraft.notes}</Text></View>}
+                {oneTimeDraft.notes && <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>Details</Text><Text style={styles.planReviewValue}>{oneTimeDraft.notes}</Text></View>}
               </View>
               <Pressable disabled={loading} onPress={confirmOneTimeReminder} style={styles.confirmButton}>
                 <Text style={styles.primaryButtonText}>Confirm and save reminder</Text>

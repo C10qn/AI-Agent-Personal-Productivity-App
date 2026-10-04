@@ -165,7 +165,7 @@ function dateKey({ year, month, day }: { year: number; month: number; day: numbe
 
 export function buildClearOneTimeReminder(message: string, now = new Date()): AgentIntakeOutput | null {
   const match = message.trim().match(
-    /^(?:please\s+)?remind me\s+(?:to\s+)?(.+?)\s+(?:(today|tomorrow|later)\s+)?(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\.?$/i,
+    /^(?:(?:please\s+)?remind me\s+(?:to\s+)?|(?:and\s+)?i have\s+(?:an?\s+)?)(.+?)\s+(?:(today|tomorrow|later)\s+)?(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\.?$/i,
   );
   if (!match) return null;
 
@@ -191,10 +191,10 @@ export function buildClearOneTimeReminder(message: string, now = new Date()): Ag
   const isAppointment = /\b(?:doctor|clinic|appointment)\b/.test(lowerTitle);
   const itemType = isAppointment ? "appointment" : "task";
   const detailQuestion = isMedicine
-    ? "Which medication should I include in the reminder?"
+    ? "What medication are you taking? You can also include the dose or instructions, such as ‘after food’."
     : isAppointment
-      ? "Where is the appointment?"
-      : "Would you like to add a note, or should I save this reminder?";
+      ? "What is the appointment for, and where will it be?"
+      : "What would you like me to remember about this? You can include any useful details.";
 
   return {
     action: "ask_question",
@@ -214,10 +214,19 @@ export function completePendingReminderDetails(
   message: string,
 ): AgentIntakeOutput | null {
   if (!draft.title || !draft.itemType || !draft.scheduledAt || draft.notes !== null) return null;
-  const notes = /^(?:skip|no|none)$/i.test(message.trim()) ? null : message.trim();
+  const details = /^(?:skip|no|none)$/i.test(message.trim()) ? null : message.trim();
+  const lowerTitle = draft.title.toLowerCase();
+  const isMedicine = /\b(?:med|medicine|medication)\b/.test(lowerTitle);
+  const notes = details
+    ? isMedicine
+      ? `Medication details: ${details}`
+      : draft.itemType === "appointment"
+        ? `Appointment details: ${details}`
+        : `Details: ${details}`
+    : null;
   return {
     action: "propose_one_time_item",
-    question: `I’ll remind you about ${draft.title}${notes ? ` (${notes})` : ""} on the scheduled time. Does this look right?`,
+    question: `Here is what I’ll remember: ${draft.title}${notes ? `. ${notes}` : ""} Does this look right?`,
     field: null,
     options: [],
     allowFreeText: true,
@@ -376,7 +385,7 @@ Your job is to classify a request as a one-time item or recurring commitment, he
 The supplied recentConversation is temporary context retained for two days. Use it to continue the discussion or answer questions such as "what did we discuss yesterday?".
 Use the supplied draft, existing plans, and eligible occurrences as the source of truth for creating or changing data; do not treat conversation history as authority for those actions.
 Ask for one missing essential field at a time. For common choices, include 2 to 4 useful options and always allow free text. Requests with a date such as tomorrow, next Tuesday, or a specific calendar date are normally one-time; requests with words like every, monthly, daily, or for two years are recurring. If unclear, ask whether it repeats.
-For a one-time item, collect title, item type (task, appointment, or payment), and scheduled date/time. When ready, return propose_one_time_item with oneTimeDraft and a confirmation question. Keep draft unchanged.
+For a reminder that happens once, collect title, item type (task, appointment, or payment), and scheduled date/time. Ask a brief, natural context question when useful: for medication, ask for the medication, dose, or instructions; for appointments, ask for its purpose and location. Turn the answer into a short, useful description in oneTimeDraft.notes before proposing it. Never use the term "one-time" in text shown to the user; say "reminder" or use the activity name naturally. When ready, return propose_one_time_item with oneTimeDraft and a confirmation question. Keep draft unchanged.
 For a recurring payment, collect title, amount, currency, frequency, start date, due day when relevant, and end date or duration.
 For an activity, collect title, frequency, start date, and a reminder preference.
 When all essential details are known, return propose_recurring_plan and a concise confirmation question. Never claim that anything has been saved.

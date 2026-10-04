@@ -96,11 +96,11 @@ describe("agent intake response", () => {
     }]);
   });
 
-  it("asks which medication to include after recognizing a medicine reminder", () => {
+  it("asks naturally for useful medication details", () => {
     expect(buildClearOneTimeReminder("remind me take a med later 5 pm", new Date("2026-10-04T03:00:00.000Z")))
       .toMatchObject({
         action: "ask_question",
-        question: "Which medication should I include in the reminder?",
+        question: "What medication are you taking? You can also include the dose or instructions, such as ‘after food’.",
         oneTimeDraft: {
           title: "take a med",
           itemType: "task",
@@ -109,12 +109,21 @@ describe("agent intake response", () => {
       });
   });
 
-  it("uses the user's answer as reminder detail before proposing the save", () => {
+  it("turns the user's answer into a helpful reminder description before proposing the save", () => {
     expect(completePendingReminderDetails({
       title: "take a med", itemType: "task", scheduledAt: "2026-10-04T17:00:00+08:00", notes: null, reminderOffsets: [0],
     }, "Panadol")).toMatchObject({
       action: "propose_one_time_item",
-      oneTimeDraft: { notes: "Panadol" },
+      oneTimeDraft: { notes: "Medication details: Panadol" },
     });
+  });
+
+  it("asks for an appointment purpose and location", () => {
+    expect(buildClearOneTimeReminder("I have a doctor appointment tomorrow at 10 AM.", new Date("2026-10-04T03:00:00.000Z")))
+      .toMatchObject({
+        action: "ask_question",
+        question: "What is the appointment for, and where will it be?",
+        oneTimeDraft: { title: "doctor appointment", itemType: "appointment" },
+      });
   });
 });
