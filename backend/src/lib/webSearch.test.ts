@@ -7,6 +7,8 @@ describe("web-search request detection", () => {
     expect(isWebSearchRequest("Give me the latest AI news")).toBe(true);
     expect(isWebSearchRequest("What is trending in politics today?")).toBe(true);
     expect(isWebSearchRequest("whats new on AI today")).toBe(true);
+    expect(isWebSearchRequest("what news about Malaysia today")).toBe(true);
+    expect(isWebSearchRequest("whats trending on GitHub today")).toBe(true);
   });
 
   it("leaves planning requests with the normal productivity agent", () => {
