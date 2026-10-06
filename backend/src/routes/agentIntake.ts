@@ -199,11 +199,13 @@ agentIntakeRouter.post("/", (request, response, next) => {
       // Only the newest search results are candidates for a phrase such as
       // “the second one”; this avoids linking a new plan to an old search.
       const latestSearchMessage = [...(storedMessages ?? [])].reverse().find((storedMessage) => {
-        const metadata = storedMessage.metadata as { searchResults?: unknown } | null;
-        return Array.isArray(metadata?.searchResults) && metadata.searchResults.length > 0;
+        const metadata = storedMessage.metadata as { searchResults?: unknown } | null | undefined;
+        const searchResults = metadata?.searchResults;
+        return Array.isArray(searchResults) && searchResults.length > 0;
       });
-      const latestMetadata = latestSearchMessage?.metadata as { searchResults?: WebSearchResult[] } | null;
-      recentSearchResults = Array.isArray(latestMetadata?.searchResults) ? latestMetadata.searchResults : [];
+      const latestMetadata = latestSearchMessage?.metadata as { searchResults?: WebSearchResult[] } | null | undefined;
+      const searchResults = latestMetadata?.searchResults;
+      recentSearchResults = Array.isArray(searchResults) ? searchResults : [];
     }
 
     const { data: savedReminders, error: savedRemindersError } = await createSupabaseClient(
