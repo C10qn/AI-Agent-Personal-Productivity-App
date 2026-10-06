@@ -218,8 +218,15 @@ export default function App() {
       const response = await askAgent(session.access_token, trimmedMessage, draft, oneTimeDraft);
       setDraft(response.draft);
       setOneTimeDraft(response.oneTimeDraft);
-      setAgentResponse(response);
-      setMessages((current) => [...current, { id: `local-agent-${Date.now()}`, role: "agent", text: response.question }]);
+      if (response.action === "propose_one_time_item") {
+        await confirmOneTimeItem(session.access_token, response.oneTimeDraft);
+        setOneTimeDraft(emptyOneTimeDraft);
+        setAgentResponse(null);
+        setMessages((current) => [...current, { id: `local-agent-${Date.now()}`, role: "agent", text: `Saved your reminder for ${response.oneTimeDraft.title}.` }]);
+      } else {
+        setAgentResponse(response);
+        setMessages((current) => [...current, { id: `local-agent-${Date.now()}`, role: "agent", text: response.question }]);
+      }
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "The agent could not respond. Please try again.");
     } finally {
@@ -258,22 +265,6 @@ export default function App() {
       setAgentResponse(null);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "The occurrence could not be deferred. Please try again.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function confirmOneTimeReminder() {
-    if (!session) return;
-    setLoading(true);
-    setErrorMessage(null);
-    try {
-      await confirmOneTimeItem(session.access_token, oneTimeDraft);
-      setMessages((current) => [...current, { id: `local-agent-${Date.now()}`, role: "agent", text: "Your reminder has been saved." }]);
-      setOneTimeDraft(emptyOneTimeDraft);
-      setAgentResponse(null);
-    } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : "The one-time reminder could not be saved. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -347,17 +338,6 @@ export default function App() {
                 </Pressable>
               )}
               </>)}
-            {agentResponse?.action === "propose_one_time_item" && (<>
-              <View style={styles.planReviewCard}>
-                <Text style={styles.planReviewTitle}>Review reminder</Text>
-                <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>Name</Text><Text style={styles.planReviewValue}>{oneTimeDraft.title ?? "Not set"}</Text></View>
-                <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>When</Text><Text style={styles.planReviewValue}>{formatDraftDate(oneTimeDraft.scheduledAt)}</Text></View>
-                {oneTimeDraft.notes && <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>Details</Text><Text style={styles.planReviewValue}>{oneTimeDraft.notes}</Text></View>}
-              </View>
-              <Pressable disabled={loading} onPress={confirmOneTimeReminder} style={styles.confirmButton}>
-                <Text style={styles.primaryButtonText}>Confirm and save reminder</Text>
-              </Pressable>
-            </>)}
             {agentResponse?.action === "propose_defer_occurrence" &&
             (isAgentDemoMode ? (
               <Text style={styles.demoMessage}>Agent test mode: deferring is disabled.</Text>

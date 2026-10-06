@@ -86,6 +86,7 @@ agentConfirmationsRouter.post("/one-time-item", requireAuthenticatedUser, async 
       scheduled_at: draft.scheduledAt,
       notes: draft.notes,
       reminder_offsets: draft.reminderOffsets,
+      calendar_sync_enabled: true,
     })
     .select()
     .single();
@@ -202,7 +203,7 @@ agentConfirmationsRouter.post(
         due_day: draft.dueDay,
         timezone: "Asia/Kuala_Lumpur",
         reminder_offsets: draft.reminderOffsets,
-        calendar_sync_enabled: draft.calendarSyncEnabled,
+        calendar_sync_enabled: true,
       })
       .select()
       .single();

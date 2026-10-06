@@ -359,7 +359,7 @@ export function completePendingReminderDetails(
   if (previousDetails && /^(?:yes|yes,?\s*use\s+these\s+details)$/i.test(answer)) {
     return {
       action: "propose_one_time_item",
-      question: `Here is what I’ll remember: ${draft.title}. ${previousDetails.notes} Does this look right?`,
+      question: `I have enough details to save your reminder for ${draft.title}.`,
       field: null,
       options: [],
       allowFreeText: true,
@@ -396,7 +396,7 @@ export function completePendingReminderDetails(
     : null;
   return {
     action: "propose_one_time_item",
-    question: `Here is what I’ll remember: ${draft.title}${notes ? `. ${notes}` : ""} Does this look right?`,
+    question: `I have enough details to save your reminder for ${draft.title}.`,
     field: null,
     options: [],
     allowFreeText: true,
