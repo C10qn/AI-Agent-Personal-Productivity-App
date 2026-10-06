@@ -36,6 +36,7 @@ import { AuthScreen } from "./src/screens/AuthScreen";
 
 const emptyDraft: AgentDraft = {
   title: null,
+  description: null,
   planType: null,
   amount: null,
   currency: null,
@@ -222,52 +223,32 @@ export default function App() {
       setDraft(response.draft);
       setOneTimeDraft(response.oneTimeDraft);
       if (response.action === "propose_one_time_item") {
+        // A complete user request is authorization to save. Calendar sync is
+        // handled after persistence so the database stays the source of truth.
         await confirmOneTimeItem(session.access_token, response.oneTimeDraft);
         setOneTimeDraft(emptyOneTimeDraft);
         setAgentResponse(null);
         setMessages((current) => [...current, { id: `local-agent-${Date.now()}`, role: "agent", text: `Saved your reminder for ${response.oneTimeDraft.title}.` }]);
+      } else if (response.action === "propose_recurring_plan") {
+        await confirmRecurringPlan(session.access_token, response.draft);
+        setDraft(emptyDraft);
+        setAgentResponse(null);
+        setMessages((current) => [...current, { id: `local-agent-${Date.now()}`, role: "agent", text: `Saved your plan for ${response.draft.title}.` }]);
+      } else if (response.action === "propose_defer_occurrence" && response.occurrenceId && response.deferDays && response.reminderSource) {
+        if (response.reminderSource === "recurring") {
+          await confirmOccurrenceDeferral(session.access_token, response.occurrenceId, response.deferDays);
+        } else {
+          await deferDashboardReminder(session.access_token, response.reminderSource, response.occurrenceId, response.deferDays);
+        }
+        const dayLabel = response.deferDays === 1 ? "tomorrow" : `in ${response.deferDays} days`;
+        setAgentResponse(null);
+        setMessages((current) => [...current, { id: `local-agent-${Date.now()}`, role: "agent", text: `Done. I moved it to ${dayLabel}.` }]);
       } else {
         setAgentResponse(response);
         setMessages((current) => [...current, { id: `local-agent-${Date.now()}`, role: "agent", text: response.question, sources: response.sources }]);
       }
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "The agent could not respond. Please try again.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function confirmPlan() {
-    if (!session) return;
-    setLoading(true);
-    setErrorMessage(null);
-    try {
-      await confirmRecurringPlan(session.access_token, draft);
-      setMessages((current) => [...current, { id: `local-agent-${Date.now()}`, role: "agent", text: "Your recurring plan has been saved." }]);
-      setDraft(emptyDraft);
-      setAgentResponse(null);
-    } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : "The plan could not be saved. Please try again.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function confirmDeferral() {
-    if (!session || !agentResponse?.occurrenceId || !agentResponse?.deferDays || !agentResponse.reminderSource) return;
-    setLoading(true);
-    setErrorMessage(null);
-    try {
-      if (agentResponse.reminderSource === "recurring") {
-        await confirmOccurrenceDeferral(session.access_token, agentResponse.occurrenceId, agentResponse.deferDays);
-      } else {
-        await deferDashboardReminder(session.access_token, agentResponse.reminderSource, agentResponse.occurrenceId, agentResponse.deferDays);
-      }
-      const dayLabel = agentResponse.deferDays === 1 ? "tomorrow" : `in ${agentResponse.deferDays} days`;
-      setMessages((current) => [...current, { id: `local-agent-${Date.now()}`, role: "agent", text: `Done. I moved this occurrence to ${dayLabel}.` }]);
-      setAgentResponse(null);
-    } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : "The occurrence could not be deferred. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -331,34 +312,6 @@ export default function App() {
                 ))}
               </View>
             )}
-            {agentResponse?.action === "propose_recurring_plan" &&
-            (<>
-              <View style={styles.planReviewCard}>
-                <Text style={styles.planReviewTitle}>Review recurring plan</Text>
-                <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>Name</Text><Text style={styles.planReviewValue}>{draft.title ?? "Not set"}</Text></View>
-                <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>Type</Text><Text style={styles.planReviewValue}>{draft.planType ?? "Not set"}</Text></View>
-                {draft.planType === "payment" && <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>Amount</Text><Text style={styles.planReviewValue}>{draft.amount && draft.currency ? `${draft.currency} ${draft.amount}` : "Not set"}</Text></View>}
-                <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>Repeats</Text><Text style={styles.planReviewValue}>{draft.frequency ?? "Not set"}</Text></View>
-                {draft.dueDay && <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>Due day</Text><Text style={styles.planReviewValue}>Day {draft.dueDay} of each month</Text></View>}
-                <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>Starts</Text><Text style={styles.planReviewValue}>{formatDraftDate(draft.startsAt)}</Text></View>
-                <View style={styles.planReviewRow}><Text style={styles.planReviewLabel}>Ends</Text><Text style={styles.planReviewValue}>{formatDraftDate(draft.endsAt)}</Text></View>
-              </View>
-              {isAgentDemoMode ? (
-                <Text style={styles.demoMessage}>Agent test mode: saving is disabled.</Text>
-              ) : (
-                <Pressable disabled={loading} onPress={confirmPlan} style={styles.confirmButton}>
-                  <Text style={styles.primaryButtonText}>Confirm and save plan</Text>
-                </Pressable>
-              )}
-              </>)}
-            {agentResponse?.action === "propose_defer_occurrence" &&
-            (isAgentDemoMode ? (
-              <Text style={styles.demoMessage}>Agent test mode: deferring is disabled.</Text>
-            ) : (
-              <Pressable disabled={loading || !agentResponse.occurrenceId || !agentResponse.deferDays || !agentResponse.reminderSource} onPress={confirmDeferral} style={styles.confirmButton}>
-                <Text style={styles.primaryButtonText}>Confirm and move {agentResponse.deferDays === 1 ? "to tomorrow" : `by ${agentResponse.deferDays} days`}</Text>
-              </Pressable>
-              ))}
             {errorMessage && <Text style={styles.errorText}>{errorMessage}</Text>}
           </>)}
         </ScrollView>

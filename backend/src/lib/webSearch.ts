@@ -3,6 +3,10 @@ export type WebSource = {
   url: string;
 };
 
+export type WebSearchResult = WebSource & {
+  excerpt: string;
+};
+
 type UnknownRecord = Record<string, unknown>;
 
 type FirecrawlResult = {
@@ -14,12 +18,6 @@ type FirecrawlResult = {
 };
 
 /** Keeps current-information requests separate from planning and reminders. */
-export function isWebSearchRequest(message: string) {
-  const normalized = message.toLowerCase();
-  const asksForFreshInformation = /\b(?:news|headlines|latest|current|what(?:'s|s|\s+is)\s+new|what happened|trending|trend|search|look up|find out|research)\b/.test(normalized);
-  return asksForFreshInformation;
-}
-
 function isRecord(value: unknown): value is UnknownRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -71,7 +69,8 @@ async function createOpenAiWebBriefing(query: string) {
   const summary = typeof payload.output_text === "string" ? payload.output_text.trim() : "";
   if (!summary) throw new Error("OpenAI web search returned an empty briefing.");
 
-  return { summary, sources: extractSources(payload) };
+  const sources = extractSources(payload);
+  return { summary, sources, results: sources.map((source) => ({ ...source, excerpt: "" })) };
 }
 
 function normalizeFirecrawlResults(payload: unknown) {
@@ -79,7 +78,7 @@ function normalizeFirecrawlResults(payload: unknown) {
   const web = Array.isArray(payload.data.web) ? payload.data.web : [];
   const news = Array.isArray(payload.data.news) ? payload.data.news : [];
 
-  return [...news, ...web].flatMap((result): Array<{ title: string; url: string; excerpt: string }> => {
+  return [...news, ...web].flatMap((result): WebSearchResult[] => {
     if (!isRecord(result) || typeof result.url !== "string") return [];
     const item = result as FirecrawlResult;
     const title = typeof item.title === "string" && item.title.trim()
@@ -109,7 +108,7 @@ async function searchWithFirecrawl(query: string) {
   return results;
 }
 
-async function summarizeWithOpenRouter(query: string, results: Array<{ title: string; url: string; excerpt: string }>) {
+async function summarizeWithOpenRouter(query: string, results: WebSearchResult[]) {
   const apiKey = process.env.OPENROUTER_API_KEY;
   const model = process.env.OPENROUTER_MODEL;
   if (!apiKey) throw new Error("OPENROUTER_API_KEY is not configured.");
@@ -146,6 +145,7 @@ async function createFirecrawlWebBriefing(query: string) {
   return {
     summary: await summarizeWithOpenRouter(query, results),
     sources: results.map(({ title, url }) => ({ title, url })),
+    results,
   };
 }
 

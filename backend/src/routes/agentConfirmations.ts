@@ -20,6 +20,7 @@ export const recurringPlanConfirmationSchema = z
     confirmed: z.literal(true),
     draft: z.object({
       title: z.string().trim().min(1).max(120),
+      description: z.string().trim().max(2_000).nullable().default(null),
       planType: z.enum(["payment", "activity"]),
       amount: z.number().positive().nullable(),
       currency: z.string().trim().length(3).toUpperCase().nullable(),
@@ -193,6 +194,7 @@ agentConfirmationsRouter.post(
       .insert({
         user_id: authenticatedRequest.auth.userId,
         title: draft.title,
+        description: draft.description,
         plan_type: draft.planType,
         amount: draft.amount,
         currency: draft.currency,

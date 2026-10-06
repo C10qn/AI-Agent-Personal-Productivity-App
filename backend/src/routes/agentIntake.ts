@@ -7,8 +7,10 @@ import {
   emptyAgentDraft,
   emptyOneTimeItemDraft,
   oneTimeItemDraftSchema,
+  type SelectedSearchResult,
 } from "../lib/agentIntake.js";
-import { createWebBriefing, isWebSearchRequest } from "../lib/webSearch.js";
+import { routeAgentMessage } from "../lib/agentRouter.js";
+import { createWebBriefing, type WebSearchResult } from "../lib/webSearch.js";
 import { storeShortLivedConversation } from "./agentMessages.js";
 import { createSupabaseClient } from "../lib/supabase.js";
 import {
@@ -26,6 +28,15 @@ export const agentIntakeRouter = Router();
 
 function isAgentDemoMode() {
   return process.env.NODE_ENV !== "production" && process.env.AI_AGENT_DEMO_MODE === "true";
+}
+
+function selectedSearchResultFromMessage(message: string, results: WebSearchResult[]): SelectedSearchResult | null {
+  const ordinal = message.match(/\b(?:result\s*)?(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th|[1-5])\s*(?:one|result)?\b/i)?.[1]?.toLowerCase();
+  const positions: Record<string, number> = { first: 0, "1st": 0, "1": 0, second: 1, "2nd": 1, "2": 1, third: 2, "3rd": 2, "3": 2, fourth: 3, "4th": 3, "4": 3, fifth: 4, "5th": 4, "5": 4 };
+  if (ordinal && results[positions[ordinal]]) return results[positions[ordinal]];
+
+  const normalizedMessage = message.toLowerCase();
+  return results.find((result) => result.title.toLowerCase().split(/\W+/).filter((word) => word.length > 3).some((word) => normalizedMessage.includes(word))) ?? null;
 }
 
 agentIntakeRouter.post("/", (request, response, next) => {
@@ -77,6 +88,7 @@ agentIntakeRouter.post("/", (request, response, next) => {
     content: string;
     createdAt: string;
   }> = [];
+  let recentSearchResults: WebSearchResult[] = [];
   let previousReminderDetails: Array<{
     title: string;
     itemType: "task" | "appointment" | "payment";
@@ -169,7 +181,7 @@ agentIntakeRouter.post("/", (request, response, next) => {
       authenticatedRequest.auth.accessToken,
     )
       .from("agent_conversation_messages")
-      .select("role, content, created_at")
+      .select("role, content, created_at, metadata")
       .eq("user_id", authenticatedRequest.auth.userId)
       .gte("expires_at", new Date().toISOString())
       .order("created_at", { ascending: true });
@@ -184,6 +196,14 @@ agentIntakeRouter.post("/", (request, response, next) => {
         content: storedMessage.content,
         createdAt: storedMessage.created_at,
       }));
+      // Only the newest search results are candidates for a phrase such as
+      // “the second one”; this avoids linking a new plan to an old search.
+      const latestSearchMessage = [...(storedMessages ?? [])].reverse().find((storedMessage) => {
+        const metadata = storedMessage.metadata as { searchResults?: unknown } | null;
+        return Array.isArray(metadata?.searchResults) && metadata.searchResults.length > 0;
+      });
+      const latestMetadata = latestSearchMessage?.metadata as { searchResults?: WebSearchResult[] } | null;
+      recentSearchResults = Array.isArray(latestMetadata?.searchResults) ? latestMetadata.searchResults : [];
     }
 
     const { data: savedReminders, error: savedRemindersError } = await createSupabaseClient(
@@ -228,13 +248,19 @@ agentIntakeRouter.post("/", (request, response, next) => {
   }
 
   try {
-    if (isWebSearchRequest(parsed.data.message)) {
+    const selectedSearchResult = selectedSearchResultFromMessage(parsed.data.message, recentSearchResults);
+    const route = selectedSearchResult ? "productivity" : await routeAgentMessage(parsed.data.message);
+
+    if (route === "web_search") {
       const briefing = await createWebBriefing(parsed.data.message);
       const agentResponse = {
-        action: "answer_conversation" as const,
-        question: briefing.summary,
+        action: "ask_question" as const,
+        question: `${briefing.summary}\n\nChoose a result if you want me to add it to your plans or calendar.`,
         field: null,
-        options: [],
+        options: briefing.results.slice(0, 3).map((result, index) => ({
+          label: `${index + 1}. ${result.title}`.slice(0, 80),
+          value: `Use search result ${index + 1}: ${result.title}`,
+        })),
         allowFreeText: true,
         occurrenceId: null,
         reminderSource: null,
@@ -242,13 +268,14 @@ agentIntakeRouter.post("/", (request, response, next) => {
         draft: parsed.data.draft ?? emptyAgentDraft,
         oneTimeDraft: parsed.data.oneTimeDraft ?? emptyOneTimeItemDraft,
         sources: briefing.sources,
+        searchResults: briefing.results,
       };
 
       if (!isAgentDemoMode()) {
         const authenticatedRequest = request as AuthenticatedRequest;
         try {
           await storeShortLivedConversation(authenticatedRequest.auth.accessToken, authenticatedRequest.auth.userId, [
-            { role: "agent", content: briefing.summary, sources: briefing.sources },
+            { role: "agent", content: briefing.summary, sources: briefing.sources, searchResults: briefing.results },
           ]);
         } catch {
           // Search remains useful even while short-lived history is unavailable.
@@ -268,6 +295,7 @@ agentIntakeRouter.post("/", (request, response, next) => {
       eligibleSingleReminders,
       recentConversation,
       previousReminderDetails,
+      selectedSearchResult,
     });
 
     if (!isAgentDemoMode()) {

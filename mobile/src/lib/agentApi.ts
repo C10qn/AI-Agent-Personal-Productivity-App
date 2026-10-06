@@ -1,5 +1,6 @@
 export type AgentDraft = {
   title: string | null;
+  description: string | null;
   planType: "payment" | "activity" | null;
   amount: number | null;
   currency: string | null;
@@ -23,12 +24,15 @@ export type AgentResponse = {
   draft: AgentDraft;
   oneTimeDraft: OneTimeItemDraft;
   sources?: WebSource[];
+  searchResults?: WebSearchResult[];
 };
 
 export type WebSource = {
   title: string;
   url: string;
 };
+
+export type WebSearchResult = WebSource & { excerpt: string };
 
 export type OneTimeItemDraft = {
   title: string | null;
@@ -44,6 +48,7 @@ export type ConversationMessage = {
   content: string;
   created_at: string;
   sources?: WebSource[];
+  searchResults?: WebSearchResult[];
 };
 
 export type DashboardReminder = {

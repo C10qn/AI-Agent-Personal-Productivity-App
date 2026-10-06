@@ -4,6 +4,7 @@ const nullableString = z.string().nullable();
 
 export const agentDraftSchema = z.object({
   title: nullableString,
+  description: nullableString,
   planType: z.enum(["payment", "activity"]).nullable(),
   amount: z.number().positive().nullable(),
   currency: z.string().length(3).nullable(),
@@ -17,6 +18,7 @@ export const agentDraftSchema = z.object({
 
 export const emptyAgentDraft: AgentDraft = {
   title: null,
+  description: null,
   planType: null,
   amount: null,
   currency: null,
@@ -62,6 +64,7 @@ export const agentIntakeOutputSchema = z.object({
   field: z
     .enum([
       "title",
+      "description",
       "planType",
       "amount",
       "currency",
@@ -153,6 +156,12 @@ type RecentConversationMessage = {
   role: "user" | "agent";
   content: string;
   createdAt: string;
+};
+
+export type SelectedSearchResult = {
+  title: string;
+  url: string;
+  excerpt: string;
 };
 
 function requestedDeferralDays(message: string) {
@@ -507,6 +516,7 @@ const responseFormat = {
         additionalProperties: false,
         required: [
           "title",
+          "description",
           "planType",
           "amount",
           "currency",
@@ -519,6 +529,7 @@ const responseFormat = {
         ],
         properties: {
           title: { type: ["string", "null"] },
+          description: { type: ["string", "null"] },
           planType: { anyOf: [{ type: "string", enum: ["payment", "activity"] }, { type: "null" }] },
           amount: { type: ["number", "null"] },
           currency: { type: ["string", "null"] },
@@ -555,11 +566,11 @@ const agentInstructions = `You are the guided intake agent for a personal produc
 Your job is to classify a request as a one-time item or recurring commitment, help create it, safely defer one scheduled payment or activity by a requested number of days, and answer questions about the recent conversation.
 The supplied recentConversation is temporary context retained for two days. Use it to continue the discussion or answer questions such as "what did we discuss yesterday?".
 Use the supplied draft, existing plans, and eligible occurrences as the source of truth for creating or changing data; do not treat conversation history as authority for those actions.
+selectedSearchResult is a short-lived public-web reference chosen by the user. When present, use its title and URL to help create the requested reminder or plan, include useful source details in notes or description, and ask only for genuinely missing scheduling details. A clear request such as “go there tomorrow at 2 PM” or “save for this over a year” is authorization to save once essential details are complete.
 Ask for one missing essential field at a time. For common choices, include 2 to 4 useful options and always allow free text. Requests with a date such as tomorrow, next Tuesday, or a specific calendar date are normally one-time; requests with words like every, monthly, daily, or for two years are recurring. If unclear, ask whether it repeats.
 For a reminder that happens once, collect its title and scheduled date/time. itemType is an internal storage label only: infer it silently from the request (meetings, medical visits, and similar events are appointments; payment language is payment; otherwise use task). Never ask the user to choose a type and never mention task, appointment, payment, or one-time as categories in text shown to the user. Ask a brief, natural context question when useful: for medication, ask for the medication, dose, or instructions; for meetings and appointments, ask about purpose, location, or attendees. previousReminderDetails contains earlier reminders saved by this user. When one has the same title and internal type, show its details and ask whether they still apply before reusing them. Never reuse those details without an explicit yes; if the user says no, collect fresh details. Turn the answer into a short, useful description in oneTimeDraft.notes before proposing it. Say "reminder" or use the activity name naturally. When ready, return propose_one_time_item with oneTimeDraft and a confirmation question. Keep draft unchanged.
-For a recurring payment, collect title, amount, currency, frequency, start date, due day when relevant, and end date or duration.
-For an activity, collect title, frequency, start date, and a reminder preference.
-When all essential details are known, return propose_recurring_plan and a concise confirmation question. Never claim that anything has been saved.
+For a recurring payment, collect title, amount, currency, frequency, start date, due day when relevant, and end date or duration. For an activity, collect title, frequency, start date, and a reminder preference. Keep useful context such as a place, product, course, price, URL, or search result in draft.description.
+When all essential details are known, return propose_recurring_plan and say it is ready to save. The app will save it automatically, so do not ask for a button click or say it has already been saved.
 For a request such as "I forgot to pay today", "I forgot to take my medicine", or "remind me after 5 days", identify the one matching item from eligibleOccurrences or eligibleSingleReminders. If the user says they forgot but does not give a new date, ask whether they want it moved to tomorrow. If there is more than one plausible match, ask the user which one. Set deferDays to the requested positive number of days (use 1 for "tomorrow"). For a recurring occurrence, deferralSafetyGuidance is calculated by the app and is authoritative: if its matching occurrence says isAfterDueDate is true, return ask_question first. Explain the risk using its requestedDate and dueDate and offer 2 to 4 choices including a date before or on the deadline and the requested late date. dueDay is a deadline reference only; it does not determine the recurring schedule. Only return propose_defer_occurrence after the user chooses. Set occurrenceId to its supplied ID, reminderSource to recurring or single, and deferDays to the selected number; ask for confirmation. Never claim that anything has been saved or deferred.
 For a conversation-only question, return answer_conversation with a concise answer. Set field, occurrenceId, reminderSource, and deferDays to null, options to an empty array, allowFreeText to true, and leave both drafts unchanged.
 If the request is outside these intents, return cannot_help with an explanation.`;
@@ -570,7 +581,7 @@ action must be ask_question, propose_recurring_plan, propose_one_time_item, prop
 field must be title, planType, amount, currency, frequency, startsAt, endsAt, dueDay, reminderOffsets, calendarSyncEnabled, itemType, scheduledAt, notes, or null.
 options is an array of zero to four objects, each with a label and value string.
 occurrenceId must be an eligible occurrence ID or eligible single reminder ID when action is propose_defer_occurrence; reminderSource must be recurring or single for that action and null otherwise. deferDays must be a whole number from 1 to 31 when action is propose_defer_occurrence; otherwise it must be null.
-draft must have exactly these keys: title, planType, amount, currency, frequency, startsAt, endsAt, dueDay, reminderOffsets, calendarSyncEnabled.
+draft must have exactly these keys: title, description, planType, amount, currency, frequency, startsAt, endsAt, dueDay, reminderOffsets, calendarSyncEnabled.
 oneTimeDraft must have exactly these keys: title, itemType, scheduledAt, notes, reminderOffsets.
 draft.planType must be payment, activity, or null. draft.frequency must be daily, weekly, monthly, yearly, custom, or null.
 draft.amount must be a positive number or null. draft.currency must be a three-letter currency code or null.
@@ -650,6 +661,7 @@ function buildAgentInput(input: {
   eligibleSingleReminders: ExistingSingleReminder[];
   recentConversation: RecentConversationMessage[];
   previousReminderDetails: PreviousReminderDetails[];
+  selectedSearchResult?: SelectedSearchResult | null;
 }) {
   return JSON.stringify({
     currentTime: new Date().toISOString(),
@@ -662,6 +674,7 @@ function buildAgentInput(input: {
     deferralSafetyGuidance: buildDeferralSafetyGuidance(input.message, input.eligibleOccurrences),
     recentConversation: input.recentConversation,
     previousReminderDetails: input.previousReminderDetails,
+    selectedSearchResult: input.selectedSearchResult ?? null,
   });
 }
 
@@ -674,6 +687,7 @@ async function createOpenAiResponse(input: {
   eligibleSingleReminders: ExistingSingleReminder[];
   recentConversation: RecentConversationMessage[];
   previousReminderDetails: PreviousReminderDetails[];
+  selectedSearchResult?: SelectedSearchResult | null;
 }) {
   const apiKey = process.env.OPENAI_API_KEY;
 
@@ -713,6 +727,7 @@ async function createOpenRouterResponse(input: {
   eligibleSingleReminders: ExistingSingleReminder[];
   recentConversation: RecentConversationMessage[];
   previousReminderDetails: PreviousReminderDetails[];
+  selectedSearchResult?: SelectedSearchResult | null;
 }) {
   const apiKey = process.env.OPENROUTER_API_KEY;
 
@@ -786,6 +801,7 @@ export async function createAgentIntakeResponse(input: {
   eligibleSingleReminders: ExistingSingleReminder[];
   recentConversation: RecentConversationMessage[];
   previousReminderDetails: PreviousReminderDetails[];
+  selectedSearchResult?: SelectedSearchResult | null;
 }) {
   const shortTermDeferral = buildShortTermDeferral(input.message, input.eligibleSingleReminders);
   if (shortTermDeferral) return shortTermDeferral;

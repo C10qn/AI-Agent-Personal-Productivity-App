@@ -6,7 +6,7 @@ import {
   type AuthenticatedRequest,
   requireAuthenticatedUser,
 } from "../middleware/requireAuthenticatedUser.js";
-import type { WebSource } from "../lib/webSearch.js";
+import type { WebSearchResult, WebSource } from "../lib/webSearch.js";
 
 const conversationMessageSchema = z.object({
   role: z.enum(["user", "agent"]),
@@ -15,6 +15,11 @@ const conversationMessageSchema = z.object({
     title: z.string().trim().min(1).max(300),
     url: z.string().url().max(2_000),
   })).max(6).optional(),
+  searchResults: z.array(z.object({
+    title: z.string().trim().min(1).max(300),
+    url: z.string().url().max(2_000),
+    excerpt: z.string().max(1_400),
+  })).max(10).optional(),
 });
 
 const twoDaysInMilliseconds = 2 * 24 * 60 * 60 * 1_000;
@@ -31,11 +36,13 @@ export async function storeShortLivedConversation(
 
   const { error } = await createSupabaseClient(accessToken)
     .from("agent_conversation_messages")
-    .insert(validatedMessages.map(({ sources, ...message }) => ({
+    .insert(validatedMessages.map(({ sources, searchResults, ...message }) => ({
       ...message,
       user_id: userId,
       expires_at: expiresAt,
-      metadata: { sources: sources ?? [] },
+      // Search selections are short-lived context; saved plans remain the
+      // source of truth for the student's productivity data.
+      metadata: { sources: sources ?? [], searchResults: searchResults ?? [] },
     })));
 
   if (error) {
@@ -70,10 +77,11 @@ agentMessagesRouter.get("/", requireAuthenticatedUser, async (request, response)
 
   response.json({
     messages: (data ?? []).map((message) => {
-      const metadata = message.metadata as { sources?: WebSource[] } | null;
+      const metadata = message.metadata as { sources?: WebSource[]; searchResults?: WebSearchResult[] } | null;
       return {
         ...message,
         sources: Array.isArray(metadata?.sources) ? metadata.sources : [],
+        searchResults: Array.isArray(metadata?.searchResults) ? metadata.searchResults : [],
       };
     }),
   });
