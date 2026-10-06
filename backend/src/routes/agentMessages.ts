@@ -6,10 +6,15 @@ import {
   type AuthenticatedRequest,
   requireAuthenticatedUser,
 } from "../middleware/requireAuthenticatedUser.js";
+import type { WebSource } from "../lib/webSearch.js";
 
 const conversationMessageSchema = z.object({
   role: z.enum(["user", "agent"]),
   content: z.string().trim().min(1).max(2_000),
+  sources: z.array(z.object({
+    title: z.string().trim().min(1).max(300),
+    url: z.string().url().max(2_000),
+  })).max(6).optional(),
 });
 
 const twoDaysInMilliseconds = 2 * 24 * 60 * 60 * 1_000;
@@ -26,7 +31,12 @@ export async function storeShortLivedConversation(
 
   const { error } = await createSupabaseClient(accessToken)
     .from("agent_conversation_messages")
-    .insert(validatedMessages.map((message) => ({ ...message, user_id: userId, expires_at: expiresAt })));
+    .insert(validatedMessages.map(({ sources, ...message }) => ({
+      ...message,
+      user_id: userId,
+      expires_at: expiresAt,
+      metadata: { sources: sources ?? [] },
+    })));
 
   if (error) {
     throw new Error("Conversation history could not be saved.");
@@ -48,7 +58,7 @@ agentMessagesRouter.get("/", requireAuthenticatedUser, async (request, response)
 
   const { data, error } = await client
     .from("agent_conversation_messages")
-    .select("id, role, content, created_at")
+    .select("id, role, content, created_at, metadata")
     .eq("user_id", authenticatedRequest.auth.userId)
     .gte("expires_at", now)
     .order("created_at", { ascending: true });
@@ -58,5 +68,13 @@ agentMessagesRouter.get("/", requireAuthenticatedUser, async (request, response)
     return;
   }
 
-  response.json({ messages: data ?? [] });
+  response.json({
+    messages: (data ?? []).map((message) => {
+      const metadata = message.metadata as { sources?: WebSource[] } | null;
+      return {
+        ...message,
+        sources: Array.isArray(metadata?.sources) ? metadata.sources : [],
+      };
+    }),
+  });
 });

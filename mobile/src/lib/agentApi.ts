@@ -22,6 +22,12 @@ export type AgentResponse = {
   deferDays: number | null;
   draft: AgentDraft;
   oneTimeDraft: OneTimeItemDraft;
+  sources?: WebSource[];
+};
+
+export type WebSource = {
+  title: string;
+  url: string;
 };
 
 export type OneTimeItemDraft = {
@@ -37,6 +43,7 @@ export type ConversationMessage = {
   role: "user" | "agent";
   content: string;
   created_at: string;
+  sources?: WebSource[];
 };
 
 export type DashboardReminder = {

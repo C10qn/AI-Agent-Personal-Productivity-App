@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   SafeAreaView,
@@ -28,6 +29,7 @@ import {
   type DashboardData,
   type DashboardReminder,
   type OneTimeItemDraft,
+  type WebSource,
 } from "./src/lib/agentApi";
 import { supabase } from "./src/lib/supabase";
 import { AuthScreen } from "./src/screens/AuthScreen";
@@ -53,7 +55,7 @@ const emptyOneTimeDraft: OneTimeItemDraft = {
   reminderOffsets: [],
 };
 
-type Message = { id: string; role: "user" | "agent"; text: string };
+type Message = { id: string; role: "user" | "agent"; text: string; sources?: WebSource[] };
 type Screen = "agent" | "dashboard";
 
 const isAgentDemoMode = process.env.EXPO_PUBLIC_AGENT_DEMO_MODE === "true";
@@ -122,6 +124,7 @@ export default function App() {
           id: storedMessage.id,
           role: storedMessage.role,
           text: storedMessage.content,
+          sources: storedMessage.sources,
         })));
       })
       .catch(() => {
@@ -225,7 +228,7 @@ export default function App() {
         setMessages((current) => [...current, { id: `local-agent-${Date.now()}`, role: "agent", text: `Saved your reminder for ${response.oneTimeDraft.title}.` }]);
       } else {
         setAgentResponse(response);
-        setMessages((current) => [...current, { id: `local-agent-${Date.now()}`, role: "agent", text: response.question }]);
+        setMessages((current) => [...current, { id: `local-agent-${Date.now()}`, role: "agent", text: response.question, sources: response.sources }]);
       }
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "The agent could not respond. Please try again.");
@@ -301,6 +304,16 @@ export default function App() {
             {messages.map((item) => (
               <View key={item.id} style={[styles.bubble, item.role === "user" ? styles.userBubble : styles.agentBubble]}>
                 <Text style={item.role === "user" ? styles.userText : styles.agentText}>{item.text}</Text>
+                {item.role === "agent" && item.sources && item.sources.length > 0 && (
+                  <View style={styles.sourceList}>
+                    <Text style={styles.sourceHeading}>Sources</Text>
+                    {item.sources.map((source) => (
+                      <Pressable key={source.url} onPress={() => Linking.openURL(source.url)}>
+                        <Text numberOfLines={1} style={styles.sourceLink}>{source.title}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
               </View>
             ))}
             {loading && (
@@ -369,6 +382,7 @@ const styles = StyleSheet.create({
   messages: { flexGrow: 1, gap: 12, padding: 18 }, hint: { color: "#65708a", lineHeight: 22, padding: 16, textAlign: "center" },
   bubble: { borderRadius: 16, maxWidth: "88%", padding: 14 }, userBubble: { alignSelf: "flex-end", backgroundColor: "#4355c5" }, agentBubble: { alignSelf: "flex-start", backgroundColor: "#ffffff" },
   userText: { color: "#ffffff", fontSize: 16, lineHeight: 22 }, agentText: { color: "#28324b", fontSize: 16, lineHeight: 22 },
+  sourceList: { borderTopColor: "#e2e5ef", borderTopWidth: 1, gap: 5, marginTop: 11, paddingTop: 9 }, sourceHeading: { color: "#65708a", fontSize: 12, fontWeight: "700", textTransform: "uppercase" }, sourceLink: { color: "#3647ad", fontSize: 13, fontWeight: "700", textDecorationLine: "underline" },
   thinkingRow: { alignItems: "center", alignSelf: "flex-start", flexDirection: "row", gap: 8, padding: 12 }, thinkingText: { color: "#65708a", fontSize: 14 },
   demoMessage: { color: "#65708a", fontSize: 14, lineHeight: 20, padding: 12 },
   options: { flexDirection: "row", flexWrap: "wrap", gap: 8 }, optionButton: { backgroundColor: "#e9ebff", borderRadius: 20, paddingHorizontal: 14, paddingVertical: 10 }, optionText: { color: "#3647ad", fontWeight: "700" },

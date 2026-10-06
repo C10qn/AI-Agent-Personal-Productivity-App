@@ -8,6 +8,7 @@ import {
   emptyOneTimeItemDraft,
   oneTimeItemDraftSchema,
 } from "../lib/agentIntake.js";
+import { createWebBriefing, isWebSearchRequest } from "../lib/webSearch.js";
 import { storeShortLivedConversation } from "./agentMessages.js";
 import { createSupabaseClient } from "../lib/supabase.js";
 import {
@@ -227,6 +228,37 @@ agentIntakeRouter.post("/", (request, response, next) => {
   }
 
   try {
+    if (isWebSearchRequest(parsed.data.message)) {
+      const briefing = await createWebBriefing(parsed.data.message);
+      const agentResponse = {
+        action: "answer_conversation" as const,
+        question: briefing.summary,
+        field: null,
+        options: [],
+        allowFreeText: true,
+        occurrenceId: null,
+        reminderSource: null,
+        deferDays: null,
+        draft: parsed.data.draft ?? emptyAgentDraft,
+        oneTimeDraft: parsed.data.oneTimeDraft ?? emptyOneTimeItemDraft,
+        sources: briefing.sources,
+      };
+
+      if (!isAgentDemoMode()) {
+        const authenticatedRequest = request as AuthenticatedRequest;
+        try {
+          await storeShortLivedConversation(authenticatedRequest.auth.accessToken, authenticatedRequest.auth.userId, [
+            { role: "agent", content: briefing.summary, sources: briefing.sources },
+          ]);
+        } catch {
+          // Search remains useful even while short-lived history is unavailable.
+        }
+      }
+
+      response.json(agentResponse);
+      return;
+    }
+
     const agentResponse = await createAgentIntakeResponse({
       message: parsed.data.message,
       draft: parsed.data.draft ?? emptyAgentDraft,
@@ -256,9 +288,15 @@ agentIntakeRouter.post("/", (request, response, next) => {
     const noCredits = message.includes("OpenAI request failed with status 429.");
     const timedOut = message === "OpenRouter request timed out.";
     const invalidProviderOutput = message === "OpenRouter returned an invalid agent response.";
+    const webSearchConfiguration = message === "OPENAI_API_KEY is not configured.";
+    const webSearchNoCredits = message.includes("OpenAI web search failed with status 429.");
 
-    response.status(timedOut ? 504 : unavailableConfiguration || noCredits ? 503 : 502).json({
-      message: noCredits
+    response.status(timedOut ? 504 : unavailableConfiguration || noCredits || webSearchConfiguration || webSearchNoCredits ? 503 : 502).json({
+      message: webSearchNoCredits
+        ? "OpenAI web search needs available API credits. Add credits, then try again."
+        : webSearchConfiguration
+          ? "Web search is not configured yet. Add OPENAI_API_KEY to backend/.env, then restart the backend."
+        : noCredits
         ? "The OpenAI API account has no credits remaining. Add API credits, then try again."
         : timedOut
           ? "The AI provider took too long to respond. Please try again."
