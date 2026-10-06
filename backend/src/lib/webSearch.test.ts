@@ -6,6 +6,7 @@ describe("web-search request detection", () => {
   it("recognizes a request for current news on a supported topic", () => {
     expect(isWebSearchRequest("Give me the latest AI news")).toBe(true);
     expect(isWebSearchRequest("What is trending in politics today?")).toBe(true);
+    expect(isWebSearchRequest("whats new on AI today")).toBe(true);
   });
 
   it("leaves planning requests with the normal productivity agent", () => {

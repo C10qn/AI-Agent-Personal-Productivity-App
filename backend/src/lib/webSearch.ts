@@ -16,7 +16,7 @@ type FirecrawlResult = {
 /** Keeps current-information requests separate from planning and reminders. */
 export function isWebSearchRequest(message: string) {
   const normalized = message.toLowerCase();
-  const asksForFreshInformation = /\b(?:news|headlines|latest|current|what(?:'s| is) new|what happened|trending|trend|search|look up|find out|research)\b/.test(normalized);
+  const asksForFreshInformation = /\b(?:news|headlines|latest|current|what(?:'s|s|\s+is)\s+new|what happened|trending|trend|search|look up|find out|research)\b/.test(normalized);
   const hasTopic = /\b(?:ai|artificial intelligence|politics?|political|technology|tech|social media|market|business|world|sports|weather)\b/.test(normalized);
 
   return asksForFreshInformation && hasTopic;
