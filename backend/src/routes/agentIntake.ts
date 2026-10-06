@@ -288,14 +288,19 @@ agentIntakeRouter.post("/", (request, response, next) => {
     const noCredits = message.includes("OpenAI request failed with status 429.");
     const timedOut = message === "OpenRouter request timed out.";
     const invalidProviderOutput = message === "OpenRouter returned an invalid agent response.";
-    const webSearchConfiguration = message === "OPENAI_API_KEY is not configured.";
-    const webSearchNoCredits = message.includes("OpenAI web search failed with status 429.");
+    const webSearchConfiguration = [
+      "OPENAI_API_KEY is not configured.",
+      "FIRECRAWL_API_KEY is not configured.",
+      "OPENROUTER_API_KEY is not configured.",
+      "OPENROUTER_MODEL is not configured.",
+    ].includes(message) || message.startsWith("WEB_SEARCH_PROVIDER must");
+    const webSearchNoCredits = message.includes("OpenAI web search failed with status 429.") || message.includes("Firecrawl search failed with status 429.");
 
     response.status(timedOut ? 504 : unavailableConfiguration || noCredits || webSearchConfiguration || webSearchNoCredits ? 503 : 502).json({
       message: webSearchNoCredits
-        ? "OpenAI web search needs available API credits. Add credits, then try again."
+        ? "The web-search provider has no credits remaining. Add credits, then try again."
         : webSearchConfiguration
-          ? "Web search is not configured yet. Add OPENAI_API_KEY to backend/.env, then restart the backend."
+          ? "Web search is not configured yet. Add the selected provider's key to backend/.env, then restart the backend."
         : noCredits
         ? "The OpenAI API account has no credits remaining. Add API credits, then try again."
         : timedOut
