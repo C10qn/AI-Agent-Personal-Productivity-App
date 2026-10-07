@@ -13,7 +13,7 @@ import {
   openRouterResponseFormats,
   normalizeAgentOutput,
 } from "../lib/agentIntake.js";
-import { hasPendingOneTimeIntake } from "./agentIntake.js";
+import { hasPendingOneTimeIntake, hasPendingProductivityFollowUp } from "./agentIntake.js";
 
 describe("agent intake response", () => {
   it("uses OpenRouter's JSON Schema response format for structured agent actions", () => {
@@ -54,6 +54,14 @@ describe("agent intake response", () => {
       scheduledAt: "2026-10-08T10:00:00+08:00",
       notes: "Dermatology at Sunway Medical Centre",
     })).toBe(false);
+  });
+
+  it("keeps an appointment-detail reply in the planning flow even if notes were already extracted", () => {
+    expect(hasPendingProductivityFollowUp([
+      { role: "user", content: "I have a doctor appointment tomorrow at 10 AM." },
+      { role: "agent", content: "Would you like to add any details such as the clinic name or purpose for this doctor appointment?" },
+      { role: "user", content: "Dermatology consultation at Klinik Kesihatan Shah Alam." },
+    ])).toBe(true);
   });
 
   it("accepts a question with selectable options", () => {

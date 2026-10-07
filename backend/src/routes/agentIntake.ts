@@ -43,6 +43,17 @@ export function hasPendingOneTimeIntake(draft: { title: string | null; scheduled
   return Boolean(draft.title && draft.scheduledAt && draft.notes === null);
 }
 
+/**
+ * A model can extract some notes before it has finished asking its natural
+ * follow-up question. The conversation, rather than the partially filled
+ * draft, is therefore the reliable signal that the next user message is a
+ * reply to a planning question.
+ */
+export function hasPendingProductivityFollowUp(conversation: Array<{ role: "user" | "agent"; content: string }>) {
+  const lastAgentMessage = [...conversation].reverse().find((message) => message.role === "agent")?.content ?? "";
+  return /(?:would you like to add|could you (?:share|tell me)|what is (?:the|this).+(?:for|about)|where (?:will|is)|details? (?:such as|about)|which .+(?:reminder|plan)|when (?:would|should|is))/i.test(lastAgentMessage);
+}
+
 agentIntakeRouter.post("/", (request, response, next) => {
   if (isAgentDemoMode()) {
     next();
@@ -257,7 +268,9 @@ agentIntakeRouter.post("/", (request, response, next) => {
     const selectedSearchResult = selectedSearchResultFromMessage(parsed.data.message, recentSearchResults);
     // A reply to an in-progress reminder belongs to that reminder, even when
     // it mentions a real place that would otherwise be worth searching.
-    const route = selectedSearchResult || hasPendingOneTimeIntake(parsed.data.oneTimeDraft ?? emptyOneTimeItemDraft)
+    const route = selectedSearchResult
+      || hasPendingOneTimeIntake(parsed.data.oneTimeDraft ?? emptyOneTimeItemDraft)
+      || hasPendingProductivityFollowUp(recentConversation)
       ? "productivity"
       : await routeAgentMessage(parsed.data.message);
 
