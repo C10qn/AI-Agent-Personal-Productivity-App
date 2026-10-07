@@ -86,12 +86,17 @@ describe("agent intake response", () => {
   it("answers today's schedule directly from database records", () => {
     const now = new Date("2026-10-07T01:00:00.000Z");
     expect(asksForTodaySchedule("What reminders do I have today?")).toBe(true);
-    expect(buildTodayScheduleAnswer([
+    const answer = buildTodayScheduleAnswer([
       { title: "Pay rent", effectiveFor: "2026-10-07T01:00:00.000Z" },
       { title: "Tomorrow's class", effectiveFor: "2026-10-08T01:00:00.000Z" },
     ], [
       { title: "Take vitamin D", scheduledAt: "2026-10-07T08:00:00.000Z" },
-    ], now)).toContain("Pay rent");
+    ], now);
+
+    expect(answer).toContain("Your schedule for today:\n\n");
+    expect(answer).toContain("9:00 AM\nPay rent");
+    expect(answer).toContain("4:00 PM\nTake vitamin D");
+    expect(answer).not.toContain("Tomorrow's class");
   });
 
   it("accepts a question with selectable options", () => {

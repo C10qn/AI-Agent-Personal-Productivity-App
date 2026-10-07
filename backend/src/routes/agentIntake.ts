@@ -73,7 +73,7 @@ function malaysiaTime(value: string) {
     timeZone: "Asia/Kuala_Lumpur",
     hour: "numeric",
     minute: "2-digit",
-  }).format(new Date(value));
+  }).format(new Date(value)).replace(/\b(am|pm)\b/g, (period) => period.toUpperCase());
 }
 
 export function buildTodayScheduleAnswer(
@@ -93,8 +93,8 @@ export function buildTodayScheduleAnswer(
 
   if (items.length === 0) return "You do not have any reminders or scheduled activities for today.";
 
-  const list = items.map((item) => `${malaysiaTime(item.at)} — ${item.title}`).join("; ");
-  return `Here is what you have today: ${list}.`;
+  const agenda = items.map((item) => `${malaysiaTime(item.at)}\n${item.title}`).join("\n\n");
+  return `Your schedule for today:\n\n${agenda}`;
 }
 
 agentIntakeRouter.post("/", (request, response, next) => {
