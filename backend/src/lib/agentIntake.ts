@@ -591,6 +591,16 @@ export const openRouterResponseFormats = [
   { type: "json_object" as const },
 ] as const;
 
+export function shouldRetryOpenRouterWithJsonObject(
+  status: number,
+  responseFormat: (typeof openRouterResponseFormats)[number],
+  providerError: string,
+) {
+  return status === 400
+    && responseFormat.type === "json_schema"
+    && /does not support ['"]json_schema['"] response format/i.test(providerError);
+}
+
 const agentInstructions = `You are the guided intake agent for a personal productivity app.
 Your job is to classify a request as a one-time item or recurring commitment, help create it, safely defer one scheduled payment or activity by a requested number of days, and answer questions about the recent conversation.
 The supplied recentConversation is temporary context retained for two days. Use it to continue the discussion or answer questions such as "what did we discuss yesterday?".
@@ -832,6 +842,18 @@ async function createOpenRouterResponse(input: {
           providerError,
         });
       }
+
+      // Some OpenRouter providers for otherwise compatible models reject
+      // strict schemas but accept JSON-object mode. Continue to the existing
+      // validated fallback instead of making the user retry manually.
+      if (shouldRetryOpenRouterWithJsonObject(
+        openRouterResponse.status,
+        openRouterResponseFormats[attempt],
+        providerError,
+      ) && attempt < openRouterResponseFormats.length - 1) {
+        continue;
+      }
+
       throw new Error(`OpenRouter request failed with status ${openRouterResponse.status}.`);
     }
 

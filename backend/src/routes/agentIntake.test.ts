@@ -12,6 +12,7 @@ import {
   openRouterStructuredResponseFormat,
   openRouterResponseFormats,
   normalizeAgentOutput,
+  shouldRetryOpenRouterWithJsonObject,
 } from "../lib/agentIntake.js";
 import { hasPendingOneTimeIntake, hasPendingProductivityFollowUp } from "./agentIntake.js";
 
@@ -25,6 +26,19 @@ describe("agent intake response", () => {
 
   it("keeps a JSON-mode fallback for imperfect free-model schema support", () => {
     expect(openRouterResponseFormats.map((format) => format.type)).toEqual(["json_schema", "json_object"]);
+  });
+
+  it("retries JSON-object mode when an OpenRouter provider rejects strict schemas", () => {
+    expect(shouldRetryOpenRouterWithJsonObject(
+      400,
+      openRouterStructuredResponseFormat,
+      "Model does not support 'json_schema' response format. Supported formats: json_object.",
+    )).toBe(true);
+    expect(shouldRetryOpenRouterWithJsonObject(
+      429,
+      openRouterStructuredResponseFormat,
+      "Rate limited",
+    )).toBe(false);
   });
 
   it("fills harmless omitted fields from a free-model proposal before validation", () => {
