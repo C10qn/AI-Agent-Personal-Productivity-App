@@ -19,6 +19,7 @@ import {
   buildTodayScheduleAnswer,
   hasPendingOneTimeIntake,
   hasPendingProductivityFollowUp,
+  selectedSearchResultFromMessage,
 } from "./agentIntake.js";
 
 describe("agent intake response", () => {
@@ -81,6 +82,16 @@ describe("agent intake response", () => {
       { role: "agent", content: "Would you like to add any details such as the clinic name or purpose for this doctor appointment?" },
       { role: "user", content: "Dermatology consultation at Klinik Kesihatan Shah Alam." },
     ])).toBe(true);
+  });
+
+  it("links a follow-up pronoun to the newest web search instead of older conversation", () => {
+    const macbook = {
+      title: "Buy MacBook Air - Apple (MY)",
+      url: "https://www.apple.com/my/macbook-air/",
+      excerpt: "MacBook Air pricing",
+    };
+    expect(selectedSearchResultFromMessage("I want to save for this over one year.", [macbook]))
+      .toEqual(macbook);
   });
 
   it("answers today's schedule directly from database records", () => {

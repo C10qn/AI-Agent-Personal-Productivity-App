@@ -20,3 +20,10 @@
 - Root cause: the database-backed schedule question was unnecessarily delegated to the model instead of using the loaded reminder and occurrence records.
 - Fix: detect today-schedule questions and format the response directly from the user's database records in Malaysia time.
 - Regression test: `backend/src/routes/agentIntake.test.ts` verifies detection and database-backed output.
+
+## Web-search follow-up investigation
+
+- Symptom: a savings request using “this” after a MacBook search was linked to an older café search, and source buttons implied the user had to choose a source.
+- Root cause: search-result resolution only recognised an ordinal or title words, not a clear pronoun referring to the latest search. The model was left to infer the reference from two-day conversation history.
+- Fix: resolve clear pronouns to the first result in the latest search set, pass that result to the planning agent, and keep web sources as links rather than action buttons.
+- Regression test: `backend/src/routes/agentIntake.test.ts` verifies pronoun resolution.

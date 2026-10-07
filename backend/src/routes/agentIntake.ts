@@ -30,13 +30,19 @@ function isAgentDemoMode() {
   return process.env.NODE_ENV !== "production" && process.env.AI_AGENT_DEMO_MODE === "true";
 }
 
-function selectedSearchResultFromMessage(message: string, results: WebSearchResult[]): SelectedSearchResult | null {
+export function selectedSearchResultFromMessage(message: string, results: WebSearchResult[]): SelectedSearchResult | null {
   const ordinal = message.match(/\b(?:result\s*)?(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th|[1-5])\s*(?:one|result)?\b/i)?.[1]?.toLowerCase();
   const positions: Record<string, number> = { first: 0, "1st": 0, "1": 0, second: 1, "2nd": 1, "2": 1, third: 2, "3rd": 2, "3": 2, fourth: 3, "4th": 3, "4": 3, fifth: 4, "5th": 4, "5": 4 };
   if (ordinal && results[positions[ordinal]]) return results[positions[ordinal]];
 
   const normalizedMessage = message.toLowerCase();
-  return results.find((result) => result.title.toLowerCase().split(/\W+/).filter((word) => word.length > 3).some((word) => normalizedMessage.includes(word))) ?? null;
+  const namedResult = results.find((result) => result.title.toLowerCase().split(/\W+/).filter((word) => word.length > 3).some((word) => normalizedMessage.includes(word)));
+  if (namedResult) return namedResult;
+
+  // A phrase such as “save for this” immediately after a search refers to
+  // the newest research topic. Search history is already restricted to its
+  // latest result set, so the first result is a safe reference anchor.
+  return /\b(?:this|that|it|there)\b/i.test(message) ? results[0] ?? null : null;
 }
 
 export function hasPendingOneTimeIntake(draft: { title: string | null; scheduledAt: string | null; notes: string | null }) {
@@ -350,12 +356,9 @@ agentIntakeRouter.post("/", (request, response, next) => {
       const briefing = await createWebBriefing(parsed.data.message);
       const agentResponse = {
         action: "ask_question" as const,
-        question: `${briefing.summary}\n\nChoose a result if you want me to add it to your plans or calendar.`,
+        question: `${briefing.summary}\n\nI can use this information if you want to add it to your plans, calendar, or savings goal.`,
         field: null,
-        options: briefing.results.slice(0, 3).map((result, index) => ({
-          label: `${index + 1}. ${result.title}`.slice(0, 80),
-          value: `Use search result ${index + 1}: ${result.title}`,
-        })),
+        options: [],
         allowFreeText: true,
         occurrenceId: null,
         reminderSource: null,
