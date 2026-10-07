@@ -583,6 +583,14 @@ export const openRouterStructuredResponseFormat = {
   },
 } as const;
 
+// Some free-model providers advertise JSON Schema but occasionally return a
+// malformed response. The second format keeps the agent available while Zod
+// still rejects anything that does not meet our safety contract.
+export const openRouterResponseFormats = [
+  openRouterStructuredResponseFormat,
+  { type: "json_object" as const },
+] as const;
+
 const agentInstructions = `You are the guided intake agent for a personal productivity app.
 Your job is to classify a request as a one-time item or recurring commitment, help create it, safely defer one scheduled payment or activity by a requested number of days, and answer questions about the recent conversation.
 The supplied recentConversation is temporary context retained for two days. Use it to continue the discussion or answer questions such as "what did we discuss yesterday?".
@@ -761,7 +769,7 @@ async function createOpenRouterResponse(input: {
     { role: "user", content: buildAgentInput(input) },
   ];
 
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  for (let attempt = 0; attempt < openRouterResponseFormats.length; attempt += 1) {
     let openRouterResponse: Response;
     try {
       openRouterResponse = await fetch("https://openrouter.ai/api/v1/chat/completions", {
@@ -773,7 +781,7 @@ async function createOpenRouterResponse(input: {
         body: JSON.stringify({
           model: process.env.OPENROUTER_MODEL,
           messages,
-          response_format: openRouterStructuredResponseFormat,
+          response_format: openRouterResponseFormats[attempt],
         }),
         signal: AbortSignal.timeout(45_000),
       });
@@ -801,8 +809,8 @@ async function createOpenRouterResponse(input: {
         throw error;
       }
 
-      // Free models occasionally return JSON that is syntactically valid but
-      // misses a required field. Give the model one focused repair attempt.
+      // Fall back to plain JSON mode after a schema response fails validation.
+      // Zod remains the final safety gate before any app action can occur.
       messages.push(
         { role: "assistant", content: output },
         { role: "user", content: "Your previous response was invalid. Return a corrected JSON object that follows every required field and value rule." },

@@ -10,6 +10,7 @@ import {
   emptyOneTimeItemDraft,
   hideInternalTypeQuestion,
   openRouterStructuredResponseFormat,
+  openRouterResponseFormats,
 } from "../lib/agentIntake.js";
 import { hasPendingOneTimeIntake } from "./agentIntake.js";
 
@@ -19,6 +20,10 @@ describe("agent intake response", () => {
       type: "json_schema",
       json_schema: { name: "agent_intake_response", strict: true },
     });
+  });
+
+  it("keeps a JSON-mode fallback for imperfect free-model schema support", () => {
+    expect(openRouterResponseFormats.map((format) => format.type)).toEqual(["json_schema", "json_object"]);
   });
 
   it("keeps a place reply inside an in-progress appointment intake", () => {
