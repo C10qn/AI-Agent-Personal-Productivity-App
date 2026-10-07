@@ -9,7 +9,7 @@ import {
   oneTimeItemDraftSchema,
   type SelectedSearchResult,
 } from "../lib/agentIntake.js";
-import { routeAgentMessage } from "../lib/agentRouter.js";
+import { isExplicitWebSearchRequest, routeAgentMessage } from "../lib/agentRouter.js";
 import { createWebBriefing, type WebSearchResult } from "../lib/webSearch.js";
 import { storeShortLivedConversation } from "./agentMessages.js";
 import { createSupabaseClient } from "../lib/supabase.js";
@@ -345,12 +345,16 @@ agentIntakeRouter.post("/", (request, response, next) => {
 
     const selectedSearchResult = selectedSearchResultFromMessage(parsed.data.message, recentSearchResults);
     // A reply to an in-progress reminder belongs to that reminder, even when
-    // it mentions a real place that would otherwise be worth searching.
-    const route = selectedSearchResult
+    // it mentions a real place that would otherwise be worth searching. A
+    // clear live-information request, however, starts a new web-search turn.
+    const explicitWebSearch = isExplicitWebSearchRequest(parsed.data.message);
+    const route = !explicitWebSearch && (
+      selectedSearchResult
       || hasPendingOneTimeIntake(parsed.data.oneTimeDraft ?? emptyOneTimeItemDraft)
       || hasPendingProductivityFollowUp(recentConversation)
+    )
       ? "productivity"
-      : await routeAgentMessage(parsed.data.message);
+      : explicitWebSearch ? "web_search" : await routeAgentMessage(parsed.data.message);
 
     if (route === "web_search") {
       const briefing = await createWebBriefing(parsed.data.message);

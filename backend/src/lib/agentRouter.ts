@@ -4,14 +4,23 @@ export type AgentRoute = "web_search" | "productivity";
  * A fast first pass keeps live-web requests out of the planning model. The
  * normal agent remains responsible for database questions and commitments.
  */
+export function isExplicitWebSearchRequest(message: string) {
+  return /\b(?:news|headlines|latest|current|what(?:'s|s|\s+is)\s+new|what happened|trending|trend|search|look up|find out|research|price|cost|near|nearby)\b|\bhow much (?:is|are|does|do)\b/i.test(message);
+}
+
 export function inferAgentRoute(message: string): AgentRoute {
-  return /\b(?:news|headlines|latest|current|what(?:'s|s|\s+is)\s+new|what happened|trending|trend|search|look up|find out|research|price|cost|near|nearby)\b/i.test(message)
+  return isExplicitWebSearchRequest(message)
     ? "web_search"
     : "productivity";
 }
 
 export async function routeAgentMessage(message: string): Promise<AgentRoute> {
   const fallback = inferAgentRoute(message);
+  // Clear live-information requests do not need a second AI classification.
+  // This preserves free-model quota and prevents an unfinished plan from
+  // blocking a student who has changed topic.
+  if (fallback === "web_search") return fallback;
+
   const apiKey = process.env.OPENROUTER_API_KEY;
   const model = process.env.OPENROUTER_MODEL;
   if (!apiKey || !model) return fallback;

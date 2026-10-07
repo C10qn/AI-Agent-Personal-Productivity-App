@@ -27,3 +27,10 @@
 - Root cause: search-result resolution only recognised an ordinal or title words, not a clear pronoun referring to the latest search. The model was left to infer the reference from two-day conversation history.
 - Fix: resolve clear pronouns to the first result in the latest search set, pass that result to the planning agent, and keep web sources as links rather than action buttons.
 - Regression test: `backend/src/routes/agentIntake.test.ts` verifies pronoun resolution.
+
+## New-search while a plan is pending
+
+- Symptom: “How much is MacBook Pro now?” echoed back instead of searching after the agent had asked for a savings-plan amount.
+- Root cause: the pending planning-follow-up guard had higher priority than a fresh public-information request.
+- Fix: classify clear current-information requests before pending-plan routing and skip the additional model classifier for them.
+- Regression test: `backend/src/lib/agentRouter.test.ts` covers the “how much is” price phrasing.
