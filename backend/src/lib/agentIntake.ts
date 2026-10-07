@@ -264,8 +264,8 @@ function dateKey({ year, month, day }: { year: number; month: number; day: numbe
 
 function detailQuestionForReminder(draft: Pick<OneTimeItemDraft, "title" | "itemType">) {
   const lowerTitle = draft.title?.toLowerCase() ?? "";
-  if (/\b(?:med|medicine|medication)\b/.test(lowerTitle)) {
-    return "What medication are you taking? You can also include the dose or instructions, such as ‘after food’.";
+  if (isMedicationRelated(lowerTitle)) {
+    return "What dose are you taking, and should I note any instructions such as after breakfast?";
   }
 
   if (draft.itemType === "appointment" || /\b(?:doctor|clinic|appointment|meeting|interview|class|session)\b/.test(lowerTitle)) {
@@ -273,6 +273,10 @@ function detailQuestionForReminder(draft: Pick<OneTimeItemDraft, "title" | "item
   }
 
   return "What would you like me to remember about this? You can include any useful details.";
+}
+
+function isMedicationRelated(title: string) {
+  return /\b(?:med|medicine|medication|vitamin|supplement|tablet|capsule|pill)\b/.test(title);
 }
 
 function normalizeReminderTitle(title: string) {
@@ -297,7 +301,7 @@ export function buildClearOneTimeReminder(
   previousReminderDetails: PreviousReminderDetails[] = [],
 ): AgentIntakeOutput | null {
   const match = message.trim().match(
-    /^(?:(?:please\s+)?remind me\s+(?:to\s+)?|(?:and\s+)?i have\s+(?:an?\s+)?)(.+?)\s+(?:(today|tomorrow|later)\s+)?(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\.?$/i,
+    /^(?:(?:please\s+)?remind me\s+(?:to\s+)?|(?:and\s+)?i have\s+(?:an?\s+)?)(.+?)\s+(?:(today|tomorrow|later|next\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))\s+)?(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\.?$/i,
   );
   if (!match) return null;
 
@@ -309,6 +313,12 @@ export function buildClearOneTimeReminder(
   const malaysiaToday = malaysiaDateParts(now.toISOString());
   const date = new Date(Date.UTC(malaysiaToday.year, malaysiaToday.month - 1, malaysiaToday.day));
   if (relativeDay?.toLowerCase() === "tomorrow") date.setUTCDate(date.getUTCDate() + 1);
+  const weekday = relativeDay?.toLowerCase().match(/^next\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/)?.[1];
+  if (weekday) {
+    const weekdayNumbers: Record<string, number> = { sunday: 0, monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6 };
+    const daysUntilNextWeekday = (weekdayNumbers[weekday] - date.getUTCDay() + 7) % 7 || 7;
+    date.setUTCDate(date.getUTCDate() + daysUntilNextWeekday);
+  }
   const hour24 = (hour % 12) + (meridiem.toLowerCase() === "pm" ? 12 : 0);
   const scheduledAt = `${dateKey({
     year: date.getUTCFullYear(),
@@ -319,7 +329,6 @@ export function buildClearOneTimeReminder(
   if (!title) return null;
 
   const lowerTitle = title.toLowerCase();
-  const isMedicine = /\b(?:med|medicine|medication)\b/.test(lowerTitle);
   const isAppointment = /\b(?:doctor|clinic|appointment|meeting|interview|class|session)\b/.test(lowerTitle);
   const itemType = isAppointment ? "appointment" : "task";
   const draft: OneTimeItemDraft = { title, itemType, scheduledAt, notes: null, reminderOffsets: [0] };
@@ -368,7 +377,7 @@ export function completePendingReminderDetails(
   if (previousDetails && /^(?:yes|yes,?\s*use\s+these\s+details)$/i.test(answer)) {
     return {
       action: "propose_one_time_item",
-      question: `I have enough details to save your reminder for ${draft.title}.`,
+      question: "Thanks — I’ll include those details with your reminder.",
       field: null,
       options: [],
       allowFreeText: true,
@@ -395,7 +404,7 @@ export function completePendingReminderDetails(
 
   const details = /^(?:skip|no|none)$/i.test(answer) ? null : answer;
   const lowerTitle = draft.title.toLowerCase();
-  const isMedicine = /\b(?:med|medicine|medication)\b/.test(lowerTitle);
+  const isMedicine = isMedicationRelated(lowerTitle);
   const notes = details
     ? isMedicine
       ? `Medication details: ${details}`
@@ -405,7 +414,7 @@ export function completePendingReminderDetails(
     : null;
   return {
     action: "propose_one_time_item",
-    question: `I have enough details to save your reminder for ${draft.title}.`,
+    question: "Thanks — I’ll include those details with your reminder.",
     field: null,
     options: [],
     allowFreeText: true,

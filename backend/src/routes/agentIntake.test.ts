@@ -103,13 +103,32 @@ describe("agent intake response", () => {
     expect(buildClearOneTimeReminder("remind me take a med later 5 pm", new Date("2026-10-04T03:00:00.000Z")))
       .toMatchObject({
         action: "ask_question",
-        question: "What medication are you taking? You can also include the dose or instructions, such as ‘after food’.",
+        question: "What dose are you taking, and should I note any instructions such as after breakfast?",
         oneTimeDraft: {
           title: "take a med",
           itemType: "task",
           scheduledAt: "2026-10-04T17:00:00+08:00",
         },
       });
+  });
+
+  it("recognizes a vitamin reminder next Monday and offers to reuse its details", () => {
+    const previousDetails = [{
+      title: "take vitamin D",
+      itemType: "task" as const,
+      notes: "Medication details: 1000 IU after breakfast.",
+      scheduledAt: "2026-10-08T08:00:00+08:00",
+    }];
+
+    expect(buildClearOneTimeReminder(
+      "Remind me to take vitamin D next Monday at 8 AM.",
+      new Date("2026-10-07T03:00:00.000Z"),
+      previousDetails,
+    )).toMatchObject({
+      action: "ask_question",
+      question: "I found a previous take vitamin D with these details: “Medication details: 1000 IU after breakfast.”. Is this the same kind of reminder?",
+      oneTimeDraft: { scheduledAt: "2026-10-12T08:00:00+08:00" },
+    });
   });
 
   it("turns the user's answer into a helpful reminder description before proposing the save", () => {

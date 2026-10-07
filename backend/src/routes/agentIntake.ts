@@ -300,7 +300,13 @@ agentIntakeRouter.post("/", (request, response, next) => {
       selectedSearchResult,
     });
 
-    if (!isAgentDemoMode()) {
+    if (!isAgentDemoMode() && ![
+      "propose_one_time_item",
+      "propose_recurring_plan",
+      "propose_defer_occurrence",
+    ].includes(agentResponse.action)) {
+      // Automatic actions write their own human-facing success message after
+      // persistence. Do not retain an internal “ready to save” message.
       const authenticatedRequest = request as AuthenticatedRequest;
       try {
         await storeShortLivedConversation(authenticatedRequest.auth.accessToken, authenticatedRequest.auth.userId, [
