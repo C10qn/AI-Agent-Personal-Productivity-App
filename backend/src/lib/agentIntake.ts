@@ -835,14 +835,6 @@ async function createOpenRouterResponse(input: {
       // response format from a provider, model, or quota problem. Keep the
       // provider's explanation in the local development terminal only.
       const providerError = (await openRouterResponse.text()).slice(0, 1_000);
-      if (process.env.DEBUG_AGENT_OUTPUT === "true") {
-        console.warn("OpenRouter rejected agent intake request.", {
-          status: openRouterResponse.status,
-          responseFormat: openRouterResponseFormats[attempt].type,
-          providerError,
-        });
-      }
-
       // Some OpenRouter providers for otherwise compatible models reject
       // strict schemas but accept JSON-object mode. Continue to the existing
       // validated fallback instead of making the user retry manually.
@@ -852,6 +844,14 @@ async function createOpenRouterResponse(input: {
         providerError,
       ) && attempt < openRouterResponseFormats.length - 1) {
         continue;
+      }
+
+      if (process.env.DEBUG_AGENT_OUTPUT === "true") {
+        console.warn("OpenRouter rejected agent intake request.", {
+          status: openRouterResponse.status,
+          responseFormat: openRouterResponseFormats[attempt].type,
+          providerError,
+        });
       }
 
       throw new Error(`OpenRouter request failed with status ${openRouterResponse.status}.`);
