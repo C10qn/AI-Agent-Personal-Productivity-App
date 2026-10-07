@@ -821,6 +821,17 @@ async function createOpenRouterResponse(input: {
     }
 
     if (!openRouterResponse.ok) {
+      // OpenRouter's status alone is not enough to distinguish an unsupported
+      // response format from a provider, model, or quota problem. Keep the
+      // provider's explanation in the local development terminal only.
+      const providerError = (await openRouterResponse.text()).slice(0, 1_000);
+      if (process.env.DEBUG_AGENT_OUTPUT === "true") {
+        console.warn("OpenRouter rejected agent intake request.", {
+          status: openRouterResponse.status,
+          responseFormat: openRouterResponseFormats[attempt].type,
+          providerError,
+        });
+      }
       throw new Error(`OpenRouter request failed with status ${openRouterResponse.status}.`);
     }
 
