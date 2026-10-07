@@ -10,8 +10,22 @@ import {
   emptyOneTimeItemDraft,
   hideInternalTypeQuestion,
 } from "../lib/agentIntake.js";
+import { hasPendingOneTimeIntake } from "./agentIntake.js";
 
 describe("agent intake response", () => {
+  it("keeps a place reply inside an in-progress appointment intake", () => {
+    expect(hasPendingOneTimeIntake({
+      title: "doctor appointment",
+      scheduledAt: "2026-10-08T10:00:00+08:00",
+      notes: null,
+    })).toBe(true);
+    expect(hasPendingOneTimeIntake({
+      title: "doctor appointment",
+      scheduledAt: "2026-10-08T10:00:00+08:00",
+      notes: "Dermatology at Sunway Medical Centre",
+    })).toBe(false);
+  });
+
   it("accepts a question with selectable options", () => {
     const result = agentIntakeOutputSchema.safeParse({
       action: "ask_question",

@@ -39,6 +39,10 @@ function selectedSearchResultFromMessage(message: string, results: WebSearchResu
   return results.find((result) => result.title.toLowerCase().split(/\W+/).filter((word) => word.length > 3).some((word) => normalizedMessage.includes(word))) ?? null;
 }
 
+export function hasPendingOneTimeIntake(draft: { title: string | null; scheduledAt: string | null; notes: string | null }) {
+  return Boolean(draft.title && draft.scheduledAt && draft.notes === null);
+}
+
 agentIntakeRouter.post("/", (request, response, next) => {
   if (isAgentDemoMode()) {
     next();
@@ -251,7 +255,11 @@ agentIntakeRouter.post("/", (request, response, next) => {
 
   try {
     const selectedSearchResult = selectedSearchResultFromMessage(parsed.data.message, recentSearchResults);
-    const route = selectedSearchResult ? "productivity" : await routeAgentMessage(parsed.data.message);
+    // A reply to an in-progress reminder belongs to that reminder, even when
+    // it mentions a real place that would otherwise be worth searching.
+    const route = selectedSearchResult || hasPendingOneTimeIntake(parsed.data.oneTimeDraft ?? emptyOneTimeItemDraft)
+      ? "productivity"
+      : await routeAgentMessage(parsed.data.message);
 
     if (route === "web_search") {
       const briefing = await createWebBriefing(parsed.data.message);
