@@ -54,6 +54,49 @@ export function hasPendingProductivityFollowUp(conversation: Array<{ role: "user
   return /(?:would you like to add|could you (?:share|tell me)|what is (?:the|this).+(?:for|about)|where (?:will|is)|details? (?:such as|about)|which .+(?:reminder|plan)|when (?:would|should|is))/i.test(lastAgentMessage);
 }
 
+export function asksForTodaySchedule(message: string) {
+  return /\b(?:what|which).*(?:reminders?|plans?|things?|schedule|appointments?|activities).*(?:today|for today)\b|\bwhat do i have today\b/i.test(message);
+}
+
+function malaysiaDayKey(value: string | Date) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kuala_Lumpur",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date(value));
+  return ["year", "month", "day"].map((type) => parts.find((part) => part.type === type)?.value).join("-");
+}
+
+function malaysiaTime(value: string) {
+  return new Intl.DateTimeFormat("en-MY", {
+    timeZone: "Asia/Kuala_Lumpur",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(value));
+}
+
+export function buildTodayScheduleAnswer(
+  occurrences: Array<{ title: string; effectiveFor: string }>,
+  reminders: Array<{ title: string; scheduledAt: string }>,
+  now = new Date(),
+) {
+  const today = malaysiaDayKey(now);
+  const items = [
+    ...occurrences
+      .filter((occurrence) => malaysiaDayKey(occurrence.effectiveFor) === today)
+      .map((occurrence) => ({ title: occurrence.title, at: occurrence.effectiveFor })),
+    ...reminders
+      .filter((reminder) => malaysiaDayKey(reminder.scheduledAt) === today)
+      .map((reminder) => ({ title: reminder.title, at: reminder.scheduledAt })),
+  ].sort((left, right) => left.at.localeCompare(right.at));
+
+  if (items.length === 0) return "You do not have any reminders or scheduled activities for today.";
+
+  const list = items.map((item) => `${malaysiaTime(item.at)} — ${item.title}`).join("; ");
+  return `Here is what you have today: ${list}.`;
+}
+
 agentIntakeRouter.post("/", (request, response, next) => {
   if (isAgentDemoMode()) {
     next();
@@ -265,6 +308,35 @@ agentIntakeRouter.post("/", (request, response, next) => {
   }
 
   try {
+    if (asksForTodaySchedule(parsed.data.message)) {
+      const agentResponse = {
+        action: "answer_conversation" as const,
+        question: buildTodayScheduleAnswer(eligibleOccurrences, eligibleSingleReminders),
+        field: null,
+        options: [],
+        allowFreeText: true,
+        occurrenceId: null,
+        reminderSource: null,
+        deferDays: null,
+        draft: parsed.data.draft ?? emptyAgentDraft,
+        oneTimeDraft: parsed.data.oneTimeDraft ?? emptyOneTimeItemDraft,
+      };
+
+      if (!isAgentDemoMode()) {
+        const authenticatedRequest = request as AuthenticatedRequest;
+        try {
+          await storeShortLivedConversation(authenticatedRequest.auth.accessToken, authenticatedRequest.auth.userId, [
+            { role: "agent", content: agentResponse.question },
+          ]);
+        } catch {
+          // Schedule data is still useful if temporary conversation storage is unavailable.
+        }
+      }
+
+      response.json(agentResponse);
+      return;
+    }
+
     const selectedSearchResult = selectedSearchResultFromMessage(parsed.data.message, recentSearchResults);
     // A reply to an in-progress reminder belongs to that reminder, even when
     // it mentions a real place that would otherwise be worth searching.

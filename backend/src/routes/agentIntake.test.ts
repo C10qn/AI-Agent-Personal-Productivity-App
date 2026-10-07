@@ -14,7 +14,12 @@ import {
   normalizeAgentOutput,
   shouldRetryOpenRouterWithJsonObject,
 } from "../lib/agentIntake.js";
-import { hasPendingOneTimeIntake, hasPendingProductivityFollowUp } from "./agentIntake.js";
+import {
+  asksForTodaySchedule,
+  buildTodayScheduleAnswer,
+  hasPendingOneTimeIntake,
+  hasPendingProductivityFollowUp,
+} from "./agentIntake.js";
 
 describe("agent intake response", () => {
   it("uses OpenRouter's JSON Schema response format for structured agent actions", () => {
@@ -76,6 +81,17 @@ describe("agent intake response", () => {
       { role: "agent", content: "Would you like to add any details such as the clinic name or purpose for this doctor appointment?" },
       { role: "user", content: "Dermatology consultation at Klinik Kesihatan Shah Alam." },
     ])).toBe(true);
+  });
+
+  it("answers today's schedule directly from database records", () => {
+    const now = new Date("2026-10-07T01:00:00.000Z");
+    expect(asksForTodaySchedule("What reminders do I have today?")).toBe(true);
+    expect(buildTodayScheduleAnswer([
+      { title: "Pay rent", effectiveFor: "2026-10-07T01:00:00.000Z" },
+      { title: "Tomorrow's class", effectiveFor: "2026-10-08T01:00:00.000Z" },
+    ], [
+      { title: "Take vitamin D", scheduledAt: "2026-10-07T08:00:00.000Z" },
+    ], now)).toContain("Pay rent");
   });
 
   it("accepts a question with selectable options", () => {

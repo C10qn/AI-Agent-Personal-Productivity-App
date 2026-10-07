@@ -13,3 +13,10 @@
 - Root cause: the selected OpenRouter provider rejects `json_schema` response formatting for Apodex and supports `json_object` only. The app's fallback only ran after a malformed model response, not after this provider rejection.
 - Fix: continue directly to the already validated `json_object` fallback when OpenRouter reports that exact unsupported-schema condition.
 - Regression test: `backend/src/routes/agentIntake.test.ts` verifies the fallback decision.
+
+## Today's schedule answer investigation
+
+- Symptom: “What reminders do I have today?” failed when the free model returned an empty required reply field.
+- Root cause: the database-backed schedule question was unnecessarily delegated to the model instead of using the loaded reminder and occurrence records.
+- Fix: detect today-schedule questions and format the response directly from the user's database records in Malaysia time.
+- Regression test: `backend/src/routes/agentIntake.test.ts` verifies detection and database-backed output.
