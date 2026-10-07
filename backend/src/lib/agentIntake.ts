@@ -651,6 +651,33 @@ export function hideInternalTypeQuestion(response: AgentIntakeOutput): AgentInta
   };
 }
 
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Free models often omit null fields that are irrelevant to the chosen action.
+ * Add only safe defaults here; Zod still requires all action-critical values
+ * before the app can write anything to the student's database.
+ */
+export function normalizeAgentOutput(rawOutput: unknown): unknown {
+  if (!isObject(rawOutput)) return rawOutput;
+  const rawDraft = isObject(rawOutput.draft) ? rawOutput.draft : {};
+  const rawOneTimeDraft = isObject(rawOutput.oneTimeDraft) ? rawOutput.oneTimeDraft : {};
+
+  return {
+    ...rawOutput,
+    field: rawOutput.field ?? null,
+    options: Array.isArray(rawOutput.options) ? rawOutput.options : [],
+    allowFreeText: rawOutput.allowFreeText ?? true,
+    occurrenceId: rawOutput.occurrenceId ?? null,
+    reminderSource: rawOutput.reminderSource ?? null,
+    deferDays: rawOutput.deferDays ?? null,
+    draft: { ...emptyAgentDraft, ...rawDraft },
+    oneTimeDraft: { ...emptyOneTimeItemDraft, ...rawOneTimeDraft },
+  };
+}
+
 function parseAgentOutput(outputText: string, provider: string) {
   let jsonText = outputText.trim();
 
@@ -666,7 +693,7 @@ function parseAgentOutput(outputText: string, provider: string) {
     throw new Error(`${provider} returned a non-JSON agent response.`);
   }
 
-  const parsed = agentIntakeOutputSchema.safeParse(rawOutput);
+  const parsed = agentIntakeOutputSchema.safeParse(normalizeAgentOutput(rawOutput));
 
   if (!parsed.success) {
     if (process.env.DEBUG_AGENT_OUTPUT === "true") {

@@ -11,6 +11,7 @@ import {
   hideInternalTypeQuestion,
   openRouterStructuredResponseFormat,
   openRouterResponseFormats,
+  normalizeAgentOutput,
 } from "../lib/agentIntake.js";
 import { hasPendingOneTimeIntake } from "./agentIntake.js";
 
@@ -24,6 +25,22 @@ describe("agent intake response", () => {
 
   it("keeps a JSON-mode fallback for imperfect free-model schema support", () => {
     expect(openRouterResponseFormats.map((format) => format.type)).toEqual(["json_schema", "json_object"]);
+  });
+
+  it("fills harmless omitted fields from a free-model proposal before validation", () => {
+    const normalized = normalizeAgentOutput({
+      action: "propose_one_time_item",
+      question: "I will remind you about your appointment tomorrow at 10 AM.",
+      draft: {},
+      oneTimeDraft: {
+        title: "doctor appointment",
+        itemType: "appointment",
+        scheduledAt: "2026-10-08T10:00:00+08:00",
+        notes: "Dermatology consultation at Klinik Kesihatan Shah Alam.",
+      },
+    });
+
+    expect(agentIntakeOutputSchema.safeParse(normalized).success).toBe(true);
   });
 
   it("keeps a place reply inside an in-progress appointment intake", () => {
