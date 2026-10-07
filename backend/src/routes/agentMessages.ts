@@ -77,11 +77,13 @@ agentMessagesRouter.get("/", requireAuthenticatedUser, async (request, response)
 
   response.json({
     messages: (data ?? []).map((message) => {
-      const metadata = message.metadata as { sources?: WebSource[]; searchResults?: WebSearchResult[] } | null;
+      const metadata = message.metadata as { sources?: WebSource[]; searchResults?: WebSearchResult[] } | null | undefined;
+      const sources = metadata?.sources;
+      const searchResults = metadata?.searchResults;
       return {
         ...message,
-        sources: Array.isArray(metadata?.sources) ? metadata.sources : [],
-        searchResults: Array.isArray(metadata?.searchResults) ? metadata.searchResults : [],
+        sources: Array.isArray(sources) ? sources : [],
+        searchResults: Array.isArray(searchResults) ? searchResults : [],
       };
     }),
   });
