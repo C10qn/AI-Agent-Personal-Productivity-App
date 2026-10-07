@@ -328,6 +328,11 @@ agentIntakeRouter.post("/", (request, response, next) => {
     response.json(agentResponse);
   } catch (error) {
     const message = error instanceof Error ? error.message : "The agent is unavailable.";
+    if (process.env.DEBUG_AGENT_OUTPUT === "true") {
+      // Development-only diagnostics identify whether the provider rejected,
+      // timed out, or malformed a response without exposing secrets to users.
+      console.warn("Agent intake provider failure.", { message });
+    }
     const unavailableConfiguration = message.endsWith("is not configured.") || message.startsWith("AI_PROVIDER must");
     const noCredits = message.includes("OpenAI request failed with status 429.");
     const timedOut = message === "OpenRouter request timed out.";
