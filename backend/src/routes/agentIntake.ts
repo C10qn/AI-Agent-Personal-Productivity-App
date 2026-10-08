@@ -5,8 +5,10 @@ import {
   agentDraftSchema,
   createAgentIntakeResponse,
   emptyAgentDraft,
+  emptySavingsGoalDraft,
   emptyOneTimeItemDraft,
   oneTimeItemDraftSchema,
+  savingsGoalDraftSchema,
   type SelectedSearchResult,
 } from "../lib/agentIntake.js";
 import { isExplicitWebSearchRequest, routeAgentMessage } from "../lib/agentRouter.js";
@@ -22,6 +24,7 @@ const agentIntakeRequestSchema = z.object({
   message: z.string().trim().min(1).max(2_000),
   draft: agentDraftSchema.optional(),
   oneTimeDraft: oneTimeItemDraftSchema.optional(),
+  savingsGoalDraft: savingsGoalDraftSchema.optional(),
 });
 
 export const agentIntakeRouter = Router();
@@ -326,6 +329,7 @@ agentIntakeRouter.post("/", (request, response, next) => {
         deferDays: null,
         draft: parsed.data.draft ?? emptyAgentDraft,
         oneTimeDraft: parsed.data.oneTimeDraft ?? emptyOneTimeItemDraft,
+        savingsGoalDraft: parsed.data.savingsGoalDraft ?? emptySavingsGoalDraft,
       };
 
       if (!isAgentDemoMode()) {
@@ -392,6 +396,7 @@ agentIntakeRouter.post("/", (request, response, next) => {
       message: parsed.data.message,
       draft: parsed.data.draft ?? emptyAgentDraft,
       oneTimeDraft: parsed.data.oneTimeDraft ?? emptyOneTimeItemDraft,
+      savingsGoalDraft: parsed.data.savingsGoalDraft ?? emptySavingsGoalDraft,
       existingPlans,
       eligibleOccurrences,
       eligibleSingleReminders,
@@ -403,6 +408,7 @@ agentIntakeRouter.post("/", (request, response, next) => {
     if (!isAgentDemoMode() && ![
       "propose_one_time_item",
       "propose_recurring_plan",
+      "propose_savings_goal",
       "propose_defer_occurrence",
     ].includes(agentResponse.action)) {
       // Automatic actions write their own human-facing success message after

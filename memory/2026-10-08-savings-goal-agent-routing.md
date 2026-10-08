@@ -1,0 +1,8 @@
+# Savings goal agent routing investigation — 2026-10-08
+
+- **Symptom:** After a product search, “I want to save for this over one year” was saved as a `recurring_plans` row. It did not appear on Finance or in the dashboard savings-goal cards.
+- **Root cause:** The intake output contract only allowed `propose_recurring_plan`. The mobile client always persisted that action through `/agent/confirmations/recurring-plan`, while Finance and Dashboard intentionally read only `savings_goals`. A financial transaction would also have been incorrect because no money had actually moved.
+- **Fix:** Added an explicit `propose_savings_goal` action and `savingsGoalDraft` to the model contract, an authenticated `/agent/confirmations/savings-goal` persistence endpoint, and mobile handling that saves the proposed goal automatically. The instructions now define the distinct meanings of recurring plans, savings goals, and transactions.
+- **Evidence:** `backend/src/routes/agentIntake.test.ts` accepts a product-backed savings-goal proposal; `backend/src/routes/agentConfirmations.test.ts` validates a goal save and currency/default handling. Backend and mobile type checks pass; the backend suite has 54 passing tests.
+- **Existing data:** Old recurring-plan rows remain reminders and are not automatically transformed, because their monthly contribution is not reliably the product target price. Create the correct goal in Finance, or create a future conversion flow that asks the user to confirm the target amount.
+- **Status:** DONE_WITH_CONCERNS — the new path is verified locally; it needs a live agent test after restarting the backend and Expo app.

@@ -69,6 +69,20 @@ export const oneTimeItemConfirmationSchema = z.object({
   }),
 });
 
+export const savingsGoalConfirmationSchema = z.object({
+  confirmed: z.literal(true),
+  draft: z.object({
+    title: z.string().trim().min(1).max(120),
+    targetAmount: z.number().positive(),
+    savedAmount: z.number().nonnegative().nullable().default(0).transform((value) => value ?? 0),
+    currency: z.string().trim().length(3).toUpperCase(),
+    monthlyContribution: z.number().positive().nullable().default(null),
+    targetDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().default(null),
+    description: z.string().trim().max(2_000).nullable().default(null),
+    referenceUrl: z.string().trim().url().max(2_048).nullable().default(null),
+  }),
+});
+
 agentConfirmationsRouter.post("/one-time-item", requireAuthenticatedUser, async (request, response) => {
   const parsed = oneTimeItemConfirmationSchema.safeParse(request.body);
   if (!parsed.success) {
@@ -106,6 +120,47 @@ agentConfirmationsRouter.post("/one-time-item", requireAuthenticatedUser, async 
   }
 
   response.status(201).json({ item: data });
+});
+
+agentConfirmationsRouter.post("/savings-goal", requireAuthenticatedUser, async (request, response) => {
+  const parsed = savingsGoalConfirmationSchema.safeParse(request.body);
+  if (!parsed.success) {
+    response.status(400).json({ message: "The proposed savings goal is incomplete or invalid." });
+    return;
+  }
+
+  const authenticatedRequest = request as AuthenticatedRequest;
+  const { draft } = parsed.data;
+  const { data, error } = await createSupabaseClient(authenticatedRequest.auth.accessToken)
+    .from("savings_goals")
+    .insert({
+      user_id: authenticatedRequest.auth.userId,
+      title: draft.title,
+      target_amount: draft.targetAmount,
+      saved_amount: draft.savedAmount,
+      currency: draft.currency,
+      monthly_contribution: draft.monthlyContribution,
+      target_date: draft.targetDate,
+      description: draft.description,
+      reference_url: draft.referenceUrl,
+      status: "active",
+    })
+    .select()
+    .single();
+  if (error) {
+    response.status(500).json({ message: "The savings goal could not be saved." });
+    return;
+  }
+
+  try {
+    await storeShortLivedConversation(authenticatedRequest.auth.accessToken, authenticatedRequest.auth.userId, [
+      { role: "agent", content: `Saved your savings goal for ${draft.title}.` },
+    ]);
+  } catch {
+    // The goal itself is the source of truth; conversation history is optional.
+  }
+
+  response.status(201).json({ goal: data });
 });
 
 agentConfirmationsRouter.post(

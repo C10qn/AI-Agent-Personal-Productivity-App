@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   deferOccurrenceConfirmationSchema,
   recurringPlanConfirmationSchema,
+  savingsGoalConfirmationSchema,
 } from "./agentConfirmations.js";
 
 const paymentDraft = {
@@ -86,6 +87,26 @@ describe("recurring plan confirmation", () => {
         deferDays: 5,
       }).success,
     ).toBe(true);
+  });
+
+  it("accepts an automatic savings-goal save without inventing a transaction", () => {
+    const result = savingsGoalConfirmationSchema.safeParse({
+      confirmed: true,
+      draft: {
+        title: "MacBook Pro",
+        targetAmount: 7999,
+        savedAmount: null,
+        currency: "myr",
+        monthlyContribution: 300,
+        targetDate: "2027-10-01",
+        description: null,
+        referenceUrl: null,
+      },
+    });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.draft).toMatchObject({ currency: "MYR", savedAmount: 0 });
+    }
   });
 
 });

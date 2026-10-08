@@ -22,6 +22,7 @@ import {
   deferDashboardReminder,
   confirmOccurrenceDeferral,
   confirmOneTimeItem,
+  confirmSavingsGoal,
   confirmRecurringPlan,
   loadDashboard,
   loadConversationMessages,
@@ -36,6 +37,7 @@ import {
   type FinanceSummary,
   type FinancialTransaction,
   type OneTimeItemDraft,
+  type SavingsGoalDraft,
   type WebSource,
 } from "./src/lib/agentApi";
 import { supabase } from "./src/lib/supabase";
@@ -61,6 +63,17 @@ const emptyOneTimeDraft: OneTimeItemDraft = {
   scheduledAt: null,
   notes: null,
   reminderOffsets: [],
+};
+
+const emptySavingsGoalDraft: SavingsGoalDraft = {
+  title: null,
+  targetAmount: null,
+  savedAmount: null,
+  currency: null,
+  monthlyContribution: null,
+  targetDate: null,
+  description: null,
+  referenceUrl: null,
 };
 
 type Message = { id: string; role: "user" | "agent"; text: string; sources?: WebSource[] };
@@ -122,6 +135,7 @@ export default function App() {
   const [rescheduleDate, setRescheduleDate] = useState("");
   const [draft, setDraft] = useState<AgentDraft>(emptyDraft);
   const [oneTimeDraft, setOneTimeDraft] = useState<OneTimeItemDraft>(emptyOneTimeDraft);
+  const [savingsGoalDraft, setSavingsGoalDraft] = useState<SavingsGoalDraft>(emptySavingsGoalDraft);
   const [agentResponse, setAgentResponse] = useState<AgentResponse | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -346,9 +360,10 @@ export default function App() {
     setMessages((current) => [...current, { id: `local-user-${Date.now()}`, role: "user", text: trimmedMessage }]);
     setMessage("");
     try {
-      const response = await askAgent(session.access_token, trimmedMessage, draft, oneTimeDraft);
+      const response = await askAgent(session.access_token, trimmedMessage, draft, oneTimeDraft, savingsGoalDraft);
       setDraft(response.draft);
       setOneTimeDraft(response.oneTimeDraft);
+      setSavingsGoalDraft(response.savingsGoalDraft);
       if (response.action === "propose_one_time_item") {
         // A complete user request is authorization to save. Calendar sync is
         // handled after persistence so the database stays the source of truth.
@@ -361,6 +376,11 @@ export default function App() {
         setDraft(emptyDraft);
         setAgentResponse(null);
         setMessages((current) => [...current, { id: `local-agent-${Date.now()}`, role: "agent", text: `Saved your plan for ${response.draft.title}.` }]);
+      } else if (response.action === "propose_savings_goal") {
+        await confirmSavingsGoal(session.access_token, response.savingsGoalDraft);
+        setSavingsGoalDraft(emptySavingsGoalDraft);
+        setAgentResponse(null);
+        setMessages((current) => [...current, { id: `local-agent-${Date.now()}`, role: "agent", text: `Saved your savings goal for ${response.savingsGoalDraft.title}.` }]);
       } else if (response.action === "propose_defer_occurrence" && response.occurrenceId && response.deferDays && response.reminderSource) {
         if (response.reminderSource === "recurring") {
           await confirmOccurrenceDeferral(session.access_token, response.occurrenceId, response.deferDays);

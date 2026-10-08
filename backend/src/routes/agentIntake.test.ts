@@ -7,6 +7,7 @@ import {
   buildShortTermDeferral,
   completePendingReminderDetails,
   emptyAgentDraft,
+  emptySavingsGoalDraft,
   emptyOneTimeItemDraft,
   hideInternalTypeQuestion,
   openRouterStructuredResponseFormat,
@@ -125,6 +126,7 @@ describe("agent intake response", () => {
       deferDays: null,
       draft: { ...emptyAgentDraft, title: "Rent", planType: "payment" },
       oneTimeDraft: emptyOneTimeItemDraft,
+      savingsGoalDraft: emptySavingsGoalDraft,
     });
 
     expect(result.success).toBe(true);
@@ -141,6 +143,7 @@ describe("agent intake response", () => {
       deferDays: null,
       draft: emptyAgentDraft,
       oneTimeDraft: emptyOneTimeItemDraft,
+      savingsGoalDraft: emptySavingsGoalDraft,
     });
 
     expect(result.success).toBe(false);
@@ -158,6 +161,7 @@ describe("agent intake response", () => {
       deferDays: 1,
       draft: emptyAgentDraft,
       oneTimeDraft: emptyOneTimeItemDraft,
+      savingsGoalDraft: emptySavingsGoalDraft,
     });
 
     expect(result.success).toBe(true);
@@ -174,6 +178,34 @@ describe("agent intake response", () => {
       deferDays: null,
       draft: emptyAgentDraft,
       oneTimeDraft: emptyOneTimeItemDraft,
+      savingsGoalDraft: emptySavingsGoalDraft,
+    });
+
+    expect(result.success).toBe(true);
+  });
+
+  it("accepts a product-backed savings goal separately from recurring plans", () => {
+    const result = agentIntakeOutputSchema.safeParse({
+      action: "propose_savings_goal",
+      question: "I can set up your MacBook savings goal.",
+      field: null,
+      options: [],
+      allowFreeText: true,
+      occurrenceId: null,
+      reminderSource: null,
+      deferDays: null,
+      draft: emptyAgentDraft,
+      oneTimeDraft: emptyOneTimeItemDraft,
+      savingsGoalDraft: {
+        title: "MacBook Pro",
+        targetAmount: 7999,
+        savedAmount: 0,
+        currency: "MYR",
+        monthlyContribution: 300,
+        targetDate: "2027-10-01",
+        description: "Product selected from web research.",
+        referenceUrl: "https://www.apple.com/my/macbook-pro/",
+      },
     });
 
     expect(result.success).toBe(true);
@@ -284,6 +316,7 @@ describe("agent intake response", () => {
       deferDays: null,
       draft: emptyAgentDraft,
       oneTimeDraft: { title: "meeting", itemType: null, scheduledAt: null, notes: null, reminderOffsets: [] },
+      savingsGoalDraft: emptySavingsGoalDraft,
     })).toMatchObject({
       question: "What time is your meeting?",
       field: "scheduledAt",
