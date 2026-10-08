@@ -1,5 +1,6 @@
 import { Router } from "express";
 
+import { summarizeSavingsGoal, type SavingsGoalRecord } from "../lib/finance.js";
 import { createSupabaseClient } from "../lib/supabase.js";
 import {
   type AuthenticatedRequest,
@@ -101,8 +102,22 @@ dashboardRouter.get("/", requireAuthenticatedUser, async (request, response) => 
   const allReminders = [...reminders, ...oneTimeReminders]
     .sort((left, right) => left.effectiveFor.localeCompare(right.effectiveFor));
 
+  const { data: savingsGoals, error: savingsGoalsError } = await client
+    .from("savings_goals")
+    .select("id, title, target_amount, saved_amount, currency, monthly_contribution, target_date, description, reference_url, status")
+    .eq("user_id", authenticatedRequest.auth.userId)
+    .eq("status", "active")
+    .order("created_at", { ascending: false })
+    .limit(3);
+
+  if (savingsGoalsError) {
+    response.status(500).json({ message: "Dashboard savings goals could not be loaded." });
+    return;
+  }
+
   response.json({
     today: allReminders.filter((reminder) => reminder.effectiveFor < end),
     upcoming: allReminders.filter((reminder) => reminder.effectiveFor >= end),
+    savingsGoals: (savingsGoals ?? []).map((goal) => summarizeSavingsGoal(goal as SavingsGoalRecord)),
   });
 });
