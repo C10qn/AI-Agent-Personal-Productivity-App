@@ -232,6 +232,35 @@ describe("agent intake response", () => {
     expect(result.success).toBe(true);
   });
 
+  it("repairs an empty free-text option value in a savings-goal question", () => {
+    const normalized = normalizeAgentOutput({
+      action: "ask_question",
+      question: "What's your target amount in MYR for the iPhone 16?",
+      field: "targetAmount",
+      options: [{ label: "Other - enter exact amount", value: "" }],
+      allowFreeText: true,
+      occurrenceId: null,
+      reminderSource: null,
+      deferDays: null,
+      draft: emptyAgentDraft,
+      oneTimeDraft: emptyOneTimeItemDraft,
+      savingsGoalDraft: {
+        title: "iPhone 16",
+        targetAmount: null,
+        savedAmount: 0,
+        currency: "MYR",
+        monthlyContribution: null,
+        targetDate: "2027-11-01",
+        description: "Based on Apple pricing.",
+        referenceUrl: "https://www.apple.com/shop/buy-iphone/iphone-16",
+      },
+    });
+    const result = agentIntakeOutputSchema.safeParse(normalized);
+
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.data.options[0].value).toBe("Other - enter exact amount");
+  });
+
   it("flags a requested payment deferral that would pass the due date", () => {
     expect(buildDeferralSafetyGuidance("Remind me after 5 days", [{
       id: "123e4567-e89b-12d3-a456-426614174000",

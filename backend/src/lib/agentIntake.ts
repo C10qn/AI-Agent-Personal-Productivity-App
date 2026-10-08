@@ -743,11 +743,25 @@ export function normalizeAgentOutput(rawOutput: unknown): unknown {
   const rawDraft = isObject(rawOutput.draft) ? rawOutput.draft : {};
   const rawOneTimeDraft = isObject(rawOutput.oneTimeDraft) ? rawOutput.oneTimeDraft : {};
   const rawSavingsGoalDraft = isObject(rawOutput.savingsGoalDraft) ? rawOutput.savingsGoalDraft : {};
+  const options = Array.isArray(rawOutput.options)
+    ? rawOutput.options.map((option) => {
+        // Free models sometimes present an “Other” button with an empty
+        // value. It is a prompt to continue the conversation, not data to
+        // persist, so using its visible label keeps the option usable while
+        // retaining validation for every action-critical field.
+        if (isObject(option) && typeof option.label === "string" && (
+          typeof option.value !== "string" || option.value.trim().length === 0
+        )) {
+          return { ...option, value: option.label };
+        }
+        return option;
+      })
+    : [];
 
   return {
     ...rawOutput,
     field: rawOutput.field ?? null,
-    options: Array.isArray(rawOutput.options) ? rawOutput.options : [],
+    options,
     allowFreeText: rawOutput.allowFreeText ?? true,
     occurrenceId: rawOutput.occurrenceId ?? null,
     reminderSource: rawOutput.reminderSource ?? null,
