@@ -35,6 +35,7 @@ import {
   type DashboardData,
   type DashboardReminder,
   type FinanceSummary,
+  type FinancialTransactionDraft,
   type FinancialTransaction,
   type OneTimeItemDraft,
   type SavingsGoalDraft,
@@ -74,6 +75,16 @@ const emptySavingsGoalDraft: SavingsGoalDraft = {
   targetDate: null,
   description: null,
   referenceUrl: null,
+};
+
+const emptyFinancialTransactionDraft: FinancialTransactionDraft = {
+  transactionType: null,
+  title: null,
+  amount: null,
+  currency: null,
+  category: null,
+  occurredAt: null,
+  notes: null,
 };
 
 type Message = { id: string; role: "user" | "agent"; text: string; sources?: WebSource[] };
@@ -136,6 +147,7 @@ export default function App() {
   const [draft, setDraft] = useState<AgentDraft>(emptyDraft);
   const [oneTimeDraft, setOneTimeDraft] = useState<OneTimeItemDraft>(emptyOneTimeDraft);
   const [savingsGoalDraft, setSavingsGoalDraft] = useState<SavingsGoalDraft>(emptySavingsGoalDraft);
+  const [financialTransactionDraft, setFinancialTransactionDraft] = useState<FinancialTransactionDraft>(emptyFinancialTransactionDraft);
   const [agentResponse, setAgentResponse] = useState<AgentResponse | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -360,10 +372,12 @@ export default function App() {
     setMessages((current) => [...current, { id: `local-user-${Date.now()}`, role: "user", text: trimmedMessage }]);
     setMessage("");
     try {
-      const response = await askAgent(session.access_token, trimmedMessage, draft, oneTimeDraft, savingsGoalDraft);
+      const response = await askAgent(session.access_token, trimmedMessage, draft, oneTimeDraft, savingsGoalDraft, financialTransactionDraft);
       setDraft(response.draft);
       setOneTimeDraft(response.oneTimeDraft);
       setSavingsGoalDraft(response.savingsGoalDraft);
+      setFinancialTransactionDraft(response.financialTransactionDraft ?? emptyFinancialTransactionDraft);
+      const transaction = response.financialTransactionDraft;
       if (response.action === "propose_one_time_item") {
         // A complete user request is authorization to save. Calendar sync is
         // handled after persistence so the database stays the source of truth.
@@ -381,6 +395,21 @@ export default function App() {
         setSavingsGoalDraft(emptySavingsGoalDraft);
         setAgentResponse(null);
         setMessages((current) => [...current, { id: `local-agent-${Date.now()}`, role: "agent", text: `Saved your savings goal for ${response.savingsGoalDraft.title}.` }]);
+      } else if (response.action === "propose_financial_transaction" && transaction?.transactionType && transaction.title && transaction.amount && transaction.currency && transaction.occurredAt) {
+        const recordedTitle = transaction.title;
+        const recordedAmount = transaction.amount;
+        const recordedCurrency = transaction.currency;
+        await createFinancialTransaction(session.access_token, {
+          transactionType: transaction.transactionType,
+          title: recordedTitle,
+          amount: recordedAmount,
+          currency: recordedCurrency,
+          category: transaction.category ?? undefined,
+          occurredAt: transaction.occurredAt,
+        });
+        setFinancialTransactionDraft(emptyFinancialTransactionDraft);
+        setAgentResponse(null);
+        setMessages((current) => [...current, { id: `local-agent-${Date.now()}`, role: "agent", text: `Recorded ${recordedTitle}: ${formatMoney(recordedAmount, recordedCurrency)}.` }]);
       } else if (response.action === "propose_defer_occurrence" && response.occurrenceId && response.deferDays && response.reminderSource) {
         if (response.reminderSource === "recurring") {
           await confirmOccurrenceDeferral(session.access_token, response.occurrenceId, response.deferDays);

@@ -211,6 +211,36 @@ describe("agent intake response", () => {
     expect(result.success).toBe(true);
   });
 
+  it("accepts an immediate expense transaction from conversational intake", () => {
+    const result = agentIntakeOutputSchema.safeParse(normalizeAgentOutput({
+      action: "propose_financial_transaction",
+      question: "I’ll record that dinner expense.",
+      field: null,
+      options: [],
+      allowFreeText: true,
+      occurrenceId: null,
+      reminderSource: null,
+      deferDays: null,
+      draft: emptyAgentDraft,
+      oneTimeDraft: emptyOneTimeItemDraft,
+      savingsGoalDraft: emptySavingsGoalDraft,
+      financialTransactionDraft: {
+        transactionType: "expense",
+        title: "Dinner",
+        amount: 13,
+        currency: "MYR",
+        category: "Food",
+        occurredAt: "2026-10-08T12:00:00.000Z",
+        notes: null,
+      },
+    }));
+
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.data.financialTransactionDraft).toMatchObject({
+      transactionType: "expense", title: "Dinner", amount: 13, currency: "MYR",
+    });
+  });
+
   it("accepts a savings-goal target question from the free model", () => {
     const result = agentIntakeOutputSchema.safeParse({
       action: "ask_question",

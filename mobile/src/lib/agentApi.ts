@@ -13,7 +13,7 @@ export type AgentDraft = {
 };
 
 export type AgentResponse = {
-  action: "ask_question" | "propose_recurring_plan" | "propose_savings_goal" | "propose_one_time_item" | "propose_defer_occurrence" | "answer_conversation" | "cannot_help";
+  action: "ask_question" | "propose_recurring_plan" | "propose_savings_goal" | "propose_financial_transaction" | "propose_one_time_item" | "propose_defer_occurrence" | "answer_conversation" | "cannot_help";
   question: string;
   field: string | null;
   options: Array<{ label: string; value: string }>;
@@ -24,6 +24,7 @@ export type AgentResponse = {
   draft: AgentDraft;
   oneTimeDraft: OneTimeItemDraft;
   savingsGoalDraft: SavingsGoalDraft;
+  financialTransactionDraft?: FinancialTransactionDraft;
   sources?: WebSource[];
   searchResults?: WebSearchResult[];
 };
@@ -52,6 +53,16 @@ export type SavingsGoalDraft = {
   targetDate: string | null;
   description: string | null;
   referenceUrl: string | null;
+};
+
+export type FinancialTransactionDraft = {
+  transactionType: "expense" | "income" | null;
+  title: string | null;
+  amount: number | null;
+  currency: string | null;
+  category: string | null;
+  occurredAt: string | null;
+  notes: string | null;
 };
 
 export type ConversationMessage = {
@@ -242,8 +253,8 @@ export async function createFinancialTransaction(accessToken: string, input: {
   return request("/api/v1/financial-transactions", accessToken, input);
 }
 
-export async function askAgent(accessToken: string, message: string, draft: AgentDraft, oneTimeDraft: OneTimeItemDraft, savingsGoalDraft: SavingsGoalDraft) {
-  return (await request("/api/v1/agent/intake", accessToken, { message, draft, oneTimeDraft, savingsGoalDraft })) as AgentResponse;
+export async function askAgent(accessToken: string, message: string, draft: AgentDraft, oneTimeDraft: OneTimeItemDraft, savingsGoalDraft: SavingsGoalDraft, financialTransactionDraft: FinancialTransactionDraft) {
+  return (await request("/api/v1/agent/intake", accessToken, { message, draft, oneTimeDraft, savingsGoalDraft, financialTransactionDraft })) as AgentResponse;
 }
 
 export async function confirmRecurringPlan(accessToken: string, draft: AgentDraft) {

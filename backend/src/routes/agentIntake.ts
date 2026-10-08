@@ -5,7 +5,9 @@ import {
   agentDraftSchema,
   createAgentIntakeResponse,
   emptyAgentDraft,
+  emptyFinancialTransactionDraft,
   emptySavingsGoalDraft,
+  financialTransactionDraftSchema,
   emptyOneTimeItemDraft,
   oneTimeItemDraftSchema,
   savingsGoalDraftSchema,
@@ -25,6 +27,7 @@ const agentIntakeRequestSchema = z.object({
   draft: agentDraftSchema.optional(),
   oneTimeDraft: oneTimeItemDraftSchema.optional(),
   savingsGoalDraft: savingsGoalDraftSchema.optional(),
+  financialTransactionDraft: financialTransactionDraftSchema.optional(),
 });
 
 export const agentIntakeRouter = Router();
@@ -330,6 +333,7 @@ agentIntakeRouter.post("/", (request, response, next) => {
         draft: parsed.data.draft ?? emptyAgentDraft,
         oneTimeDraft: parsed.data.oneTimeDraft ?? emptyOneTimeItemDraft,
         savingsGoalDraft: parsed.data.savingsGoalDraft ?? emptySavingsGoalDraft,
+        financialTransactionDraft: parsed.data.financialTransactionDraft ?? emptyFinancialTransactionDraft,
       };
 
       if (!isAgentDemoMode()) {
@@ -397,6 +401,7 @@ agentIntakeRouter.post("/", (request, response, next) => {
       draft: parsed.data.draft ?? emptyAgentDraft,
       oneTimeDraft: parsed.data.oneTimeDraft ?? emptyOneTimeItemDraft,
       savingsGoalDraft: parsed.data.savingsGoalDraft ?? emptySavingsGoalDraft,
+      financialTransactionDraft: parsed.data.financialTransactionDraft ?? emptyFinancialTransactionDraft,
       existingPlans,
       eligibleOccurrences,
       eligibleSingleReminders,
@@ -409,6 +414,7 @@ agentIntakeRouter.post("/", (request, response, next) => {
       "propose_one_time_item",
       "propose_recurring_plan",
       "propose_savings_goal",
+      "propose_financial_transaction",
       "propose_defer_occurrence",
     ].includes(agentResponse.action)) {
       // Automatic actions write their own human-facing success message after
