@@ -743,6 +743,15 @@ export function normalizeAgentOutput(rawOutput: unknown): unknown {
   const rawDraft = isObject(rawOutput.draft) ? rawOutput.draft : {};
   const rawOneTimeDraft = isObject(rawOutput.oneTimeDraft) ? rawOutput.oneTimeDraft : {};
   const rawSavingsGoalDraft = isObject(rawOutput.savingsGoalDraft) ? rawOutput.savingsGoalDraft : {};
+  // A few free models return null for question once they have gathered every
+  // savings-goal detail. The client saves that action immediately and shows
+  // its own success message, but the shared response contract still needs
+  // displayable text for the conversation record.
+  const question = typeof rawOutput.question === "string" && rawOutput.question.trim().length > 0
+    ? rawOutput.question
+    : rawOutput.action === "propose_savings_goal" && typeof rawSavingsGoalDraft.title === "string" && rawSavingsGoalDraft.title.trim().length > 0
+      ? `Saving goal ready for ${rawSavingsGoalDraft.title.trim()}.`
+      : rawOutput.question;
   const options = Array.isArray(rawOutput.options)
     ? rawOutput.options.map((option) => {
         // Free models sometimes present an “Other” button with an empty
@@ -760,6 +769,7 @@ export function normalizeAgentOutput(rawOutput: unknown): unknown {
 
   return {
     ...rawOutput,
+    question,
     field: rawOutput.field ?? null,
     options,
     allowFreeText: rawOutput.allowFreeText ?? true,
