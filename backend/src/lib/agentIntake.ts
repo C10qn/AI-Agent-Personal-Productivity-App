@@ -100,6 +100,11 @@ export const agentIntakeOutputSchema = z.object({
       "itemType",
       "scheduledAt",
       "notes",
+      "targetAmount",
+      "savedAmount",
+      "monthlyContribution",
+      "targetDate",
+      "referenceUrl",
     ])
     .nullable(),
   options: z.array(agentOptionSchema).max(4),
@@ -539,6 +544,11 @@ const responseFormat = {
               "itemType",
               "scheduledAt",
               "notes",
+              "targetAmount",
+              "savedAmount",
+              "monthlyContribution",
+              "targetDate",
+              "referenceUrl",
             ],
           },
           { type: "null" },
@@ -674,7 +684,7 @@ If the request is outside these intents, return cannot_help with an explanation.
 const openRouterOutputInstructions = `Return only one JSON object. Do not include a JSON schema, Markdown, or explanatory text outside the object.
 The object must have exactly these keys: action, question, field, options, allowFreeText, occurrenceId, reminderSource, deferDays, draft, oneTimeDraft, savingsGoalDraft.
 action must be ask_question, propose_recurring_plan, propose_savings_goal, propose_one_time_item, propose_defer_occurrence, answer_conversation, or cannot_help.
-field must be title, planType, amount, currency, frequency, startsAt, endsAt, dueDay, reminderOffsets, calendarSyncEnabled, itemType, scheduledAt, notes, or null.
+field must be title, planType, amount, currency, frequency, startsAt, endsAt, dueDay, reminderOffsets, calendarSyncEnabled, itemType, scheduledAt, notes, targetAmount, savedAmount, monthlyContribution, targetDate, referenceUrl, or null.
 options is an array of zero to four objects, each with a label and value string.
 occurrenceId must be an eligible occurrence ID or eligible single reminder ID when action is propose_defer_occurrence; reminderSource must be recurring or single for that action and null otherwise. deferDays must be a whole number from 1 to 31 when action is propose_defer_occurrence; otherwise it must be null.
 draft must have exactly these keys: title, description, planType, amount, currency, frequency, startsAt, endsAt, dueDay, reminderOffsets, calendarSyncEnabled.

@@ -211,6 +211,27 @@ describe("agent intake response", () => {
     expect(result.success).toBe(true);
   });
 
+  it("accepts a savings-goal target question from the free model", () => {
+    const result = agentIntakeOutputSchema.safeParse({
+      action: "ask_question",
+      question: "What's your target amount for the iPhone 16?",
+      field: "targetAmount",
+      options: [
+        { label: "RM 3,000", value: "3000" },
+        { label: "Other", value: "other" },
+      ],
+      allowFreeText: true,
+      occurrenceId: null,
+      reminderSource: null,
+      deferDays: null,
+      draft: emptyAgentDraft,
+      oneTimeDraft: emptyOneTimeItemDraft,
+      savingsGoalDraft: emptySavingsGoalDraft,
+    });
+
+    expect(result.success).toBe(true);
+  });
+
   it("flags a requested payment deferral that would pass the due date", () => {
     expect(buildDeferralSafetyGuidance("Remind me after 5 days", [{
       id: "123e4567-e89b-12d3-a456-426614174000",
