@@ -17,6 +17,8 @@ import type { Session } from "@supabase/supabase-js";
 import {
   askAgent,
   completeDashboardReminder,
+  createFinancialTransaction,
+  createSavingsGoal,
   deferDashboardReminder,
   confirmOccurrenceDeferral,
   confirmOneTimeItem,
@@ -24,10 +26,15 @@ import {
   loadDashboard,
   loadConversationMessages,
   rescheduleDashboardReminder,
+  loadFinanceSummary,
+  loadFinancialTransactions,
+  saveFinancialProfile,
   type AgentDraft,
   type AgentResponse,
   type DashboardData,
   type DashboardReminder,
+  type FinanceSummary,
+  type FinancialTransaction,
   type OneTimeItemDraft,
   type WebSource,
 } from "./src/lib/agentApi";
@@ -57,7 +64,7 @@ const emptyOneTimeDraft: OneTimeItemDraft = {
 };
 
 type Message = { id: string; role: "user" | "agent"; text: string; sources?: WebSource[] };
-type Screen = "agent" | "dashboard";
+type Screen = "agent" | "dashboard" | "finance";
 
 const isAgentDemoMode = process.env.EXPO_PUBLIC_AGENT_DEMO_MODE === "true";
 
@@ -86,6 +93,17 @@ function formatReminderDetails(reminder: DashboardReminder) {
   return `${formatReminderDate(reminder.effectiveFor)}${payment}${dueDay}${deferred}`;
 }
 
+function formatMoney(amount: number | string, currency = "MYR") {
+  const numericAmount = Number(amount);
+  return `${currency} ${Number.isFinite(numericAmount) ? numericAmount.toLocaleString("en-MY", { minimumFractionDigits: 0, maximumFractionDigits: 2 }) : amount}`;
+}
+
+function formatShortDate(value: string | null) {
+  if (!value) return null;
+  const date = new Date(`${value}T00:00:00`);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString("en-MY", { month: "short", year: "numeric" });
+}
+
 function tomorrowDateInput() {
   const tomorrow = new Date();
   tomorrow.setDate(tomorrow.getDate() + 1);
@@ -97,7 +115,7 @@ export default function App() {
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [screen, setScreen] = useState<Screen>("agent");
-  const [dashboard, setDashboard] = useState<DashboardData>({ today: [], upcoming: [] });
+  const [dashboard, setDashboard] = useState<DashboardData>({ today: [], upcoming: [], savingsGoals: [] });
   const [dashboardError, setDashboardError] = useState<string | null>(null);
   const [dashboardActionId, setDashboardActionId] = useState<string | null>(null);
   const [rescheduleReminder, setRescheduleReminder] = useState<DashboardReminder | null>(null);
@@ -107,6 +125,17 @@ export default function App() {
   const [agentResponse, setAgentResponse] = useState<AgentResponse | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [finance, setFinance] = useState<FinanceSummary | null>(null);
+  const [transactions, setTransactions] = useState<FinancialTransaction[]>([]);
+  const [financeError, setFinanceError] = useState<string | null>(null);
+  const [financeLoading, setFinanceLoading] = useState(false);
+  const [balanceInput, setBalanceInput] = useState("");
+  const [goalTitle, setGoalTitle] = useState("");
+  const [goalTarget, setGoalTarget] = useState("");
+  const [goalMonthly, setGoalMonthly] = useState("");
+  const [transactionTitle, setTransactionTitle] = useState("");
+  const [transactionAmount, setTransactionAmount] = useState("");
+  const [transactionType, setTransactionType] = useState<"expense" | "income">("expense");
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
@@ -144,6 +173,11 @@ export default function App() {
       });
   }, [screen, session]);
 
+  useEffect(() => {
+    if (!session || screen !== "finance") return;
+    void refreshFinance();
+  }, [screen, session]);
+
   async function refreshDashboard() {
     if (!session) return;
     setDashboardError(null);
@@ -151,6 +185,90 @@ export default function App() {
       setDashboard(await loadDashboard(session.access_token));
     } catch (error) {
       setDashboardError(error instanceof Error ? error.message : "Dashboard could not be loaded.");
+    }
+  }
+
+  async function refreshFinance() {
+    if (!session) return;
+    setFinanceLoading(true);
+    setFinanceError(null);
+    try {
+      const [summary, loadedTransactions] = await Promise.all([
+        loadFinanceSummary(session.access_token),
+        loadFinancialTransactions(session.access_token),
+      ]);
+      setFinance(summary);
+      setTransactions(loadedTransactions);
+      setBalanceInput(summary.profile ? String(summary.profile.availableBalance) : "");
+    } catch (error) {
+      setFinanceError(error instanceof Error ? error.message : "Finance could not be loaded.");
+    } finally {
+      setFinanceLoading(false);
+    }
+  }
+
+  async function updateBalance() {
+    if (!session) return;
+    const balance = Number(balanceInput);
+    if (!Number.isFinite(balance)) {
+      setFinanceError("Enter a valid balance.");
+      return;
+    }
+    setFinanceLoading(true);
+    setFinanceError(null);
+    try {
+      await saveFinancialProfile(session.access_token, balance);
+      await refreshFinance();
+    } catch (error) {
+      setFinanceError(error instanceof Error ? error.message : "Your balance could not be saved.");
+      setFinanceLoading(false);
+    }
+  }
+
+  async function addSavingsGoal() {
+    if (!session) return;
+    const targetAmount = Number(goalTarget);
+    const monthlyContribution = goalMonthly.trim() ? Number(goalMonthly) : null;
+    if (!goalTitle.trim() || !Number.isFinite(targetAmount) || targetAmount <= 0 || (monthlyContribution !== null && (!Number.isFinite(monthlyContribution) || monthlyContribution <= 0))) {
+      setFinanceError("Add a goal name, a positive target, and an optional positive monthly amount.");
+      return;
+    }
+    setFinanceLoading(true);
+    setFinanceError(null);
+    try {
+      await createSavingsGoal(session.access_token, { title: goalTitle.trim(), targetAmount, monthlyContribution });
+      setGoalTitle("");
+      setGoalTarget("");
+      setGoalMonthly("");
+      await refreshFinance();
+    } catch (error) {
+      setFinanceError(error instanceof Error ? error.message : "The savings goal could not be saved.");
+      setFinanceLoading(false);
+    }
+  }
+
+  async function addTransaction() {
+    if (!session) return;
+    const amount = Number(transactionAmount);
+    if (!transactionTitle.trim() || !Number.isFinite(amount) || amount <= 0) {
+      setFinanceError("Add a transaction name and a positive amount.");
+      return;
+    }
+    setFinanceLoading(true);
+    setFinanceError(null);
+    try {
+      await createFinancialTransaction(session.access_token, {
+        transactionType,
+        title: transactionTitle.trim(),
+        amount,
+        occurredAt: new Date().toISOString(),
+      });
+      setTransactionTitle("");
+      setTransactionAmount("");
+      await refreshFinance();
+    } catch (error) {
+      setFinanceError(error instanceof Error ? error.message : "The transaction could not be saved.");
+      setFinanceLoading(false);
     }
   }
 
@@ -210,6 +328,15 @@ export default function App() {
     );
   }
 
+  function renderSavingsGoalCard(goal: DashboardData["savingsGoals"][number]) {
+    return <View key={goal.id} style={styles.goalCard}>
+      <View style={styles.goalHeading}><Text style={styles.reminderTitle}>{goal.title}</Text><Text style={styles.goalPercent}>{goal.progressPercent}%</Text></View>
+      <Text style={styles.reminderDetail}>{formatMoney(goal.savedAmount, goal.currency)} saved of {formatMoney(goal.targetAmount, goal.currency)}</Text>
+      <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${goal.progressPercent}%` }]} /></View>
+      <Text style={styles.reminderDetail}>{goal.remainingAmount > 0 ? `${formatMoney(goal.remainingAmount, goal.currency)} remaining` : "Goal reached"}</Text>
+    </View>;
+  }
+
   async function sendToAgent(text: string) {
     const trimmedMessage = text.trim();
     if (!trimmedMessage || !session) return;
@@ -264,10 +391,12 @@ export default function App() {
         <View style={styles.header}>
           <View>
             <Text style={styles.eyebrow}>YOUR AGENT</Text>
-            <Text style={styles.headerTitle}>{screen === "agent" ? "Plan something" : "Your dashboard"}</Text>
+            <Text style={styles.headerTitle}>{screen === "agent" ? "Plan something" : screen === "dashboard" ? "Your dashboard" : "Your finances"}</Text>
           </View>
           <View style={styles.headerActions}>
-            <Pressable onPress={() => setScreen(screen === "agent" ? "dashboard" : "agent")}><Text style={styles.dashboardLink}>{screen === "agent" ? "Dashboard" : "Agent"}</Text></Pressable>
+            <Pressable onPress={() => setScreen("agent")}><Text style={styles.dashboardLink}>Agent</Text></Pressable>
+            <Pressable onPress={() => setScreen("dashboard")}><Text style={styles.dashboardLink}>Dashboard</Text></Pressable>
+            <Pressable onPress={() => setScreen("finance")}><Text style={styles.dashboardLink}>Finance</Text></Pressable>
             <Pressable onPress={() => supabase.auth.signOut()}><Text style={styles.signOut}>Sign out</Text></Pressable>
           </View>
         </View>
@@ -280,6 +409,43 @@ export default function App() {
             <Text style={styles.sectionTitle}>All upcoming reminders</Text>
             {!dashboardError && dashboard.upcoming.length === 0 && <Text style={styles.emptyCard}>Your agent has not created any upcoming reminders yet.</Text>}
             {dashboard.upcoming.map(renderReminderCard)}
+            <Text style={styles.sectionTitle}>Savings goals</Text>
+            {!dashboardError && dashboard.savingsGoals.length === 0 && <Text style={styles.emptyCard}>Add a savings goal in Finance to track your progress here.</Text>}
+            {dashboard.savingsGoals.map(renderSavingsGoalCard)}
+          </>) : screen === "finance" ? (<>
+            {financeError && <Text style={styles.errorText}>{financeError}</Text>}
+            {financeLoading && !finance && <View style={styles.thinkingRow}><ActivityIndicator color="#4355c5" /><Text style={styles.thinkingText}>Loading finances…</Text></View>}
+            <Text style={styles.sectionTitle}>Available money</Text>
+            <View style={styles.financeCard}>
+              <Text style={styles.financeAmount}>{finance?.profile ? formatMoney(finance.profile.availableBalance, finance.profile.currency) : "Not provided"}</Text>
+              <Text style={styles.reminderDetail}>Optional — this is only the balance you choose to tell the app.</Text>
+              <View style={styles.inlineForm}>
+                <TextInput keyboardType="decimal-pad" onChangeText={setBalanceInput} placeholder="Current balance (MYR)" style={styles.financeInput} value={balanceInput} />
+                <Pressable disabled={financeLoading || !balanceInput.trim()} onPress={updateBalance} style={styles.saveDateAction}><Text style={styles.primaryButtonText}>Save</Text></Pressable>
+              </View>
+            </View>
+            <Text style={styles.sectionTitle}>This month</Text>
+            {finance?.month.totalsByCurrency.length ? finance.month.totalsByCurrency.map((total) => <View key={total.currency} style={styles.financeCard}>
+              <Text style={styles.reminderTitle}>{total.currency}</Text>
+              <View style={styles.monthlyTotals}><Text style={styles.incomeText}>In: {formatMoney(total.income, total.currency)}</Text><Text style={styles.expenseText}>Out: {formatMoney(total.expenses, total.currency)}</Text><Text style={styles.netText}>Net: {formatMoney(total.net, total.currency)}</Text></View>
+            </View>) : <Text style={styles.emptyCard}>No income or spending recorded this month.</Text>}
+            <Text style={styles.sectionTitle}>Savings goals</Text>
+            {finance?.savingsGoals.map(renderSavingsGoalCard)}
+            <View style={styles.financeCard}>
+              <Text style={styles.reminderTitle}>Add a savings goal</Text>
+              <TextInput onChangeText={setGoalTitle} placeholder="Goal, e.g. MacBook Air" style={styles.financeInput} value={goalTitle} />
+              <View style={styles.inlineForm}><TextInput keyboardType="decimal-pad" onChangeText={setGoalTarget} placeholder="Target amount" style={styles.financeInput} value={goalTarget} /><TextInput keyboardType="decimal-pad" onChangeText={setGoalMonthly} placeholder="Monthly saving (optional)" style={styles.financeInput} value={goalMonthly} /></View>
+              <Pressable disabled={financeLoading} onPress={addSavingsGoal} style={styles.financeButton}><Text style={styles.primaryButtonText}>Add goal</Text></Pressable>
+            </View>
+            <Text style={styles.sectionTitle}>Recent transactions</Text>
+            {transactions.length === 0 && <Text style={styles.emptyCard}>No transactions yet. You can add one here or tell your agent.</Text>}
+            {transactions.slice(0, 5).map((transaction) => <View key={transaction.id} style={styles.transactionCard}><View><Text style={styles.reminderTitle}>{transaction.title}</Text><Text style={styles.reminderDetail}>{new Date(transaction.occurred_at).toLocaleDateString("en-MY")}</Text></View><Text style={transaction.transaction_type === "income" ? styles.incomeText : styles.expenseText}>{transaction.transaction_type === "income" ? "+" : "−"}{formatMoney(transaction.amount, transaction.currency)}</Text></View>)}
+            <View style={styles.financeCard}>
+              <Text style={styles.reminderTitle}>Record spending or income</Text>
+              <View style={styles.typeButtons}><Pressable onPress={() => setTransactionType("expense")} style={[styles.typeButton, transactionType === "expense" && styles.typeButtonSelected]}><Text style={styles.typeButtonText}>Expense</Text></Pressable><Pressable onPress={() => setTransactionType("income")} style={[styles.typeButton, transactionType === "income" && styles.typeButtonSelected]}><Text style={styles.typeButtonText}>Income</Text></Pressable></View>
+              <View style={styles.inlineForm}><TextInput onChangeText={setTransactionTitle} placeholder="What was it?" style={styles.financeInput} value={transactionTitle} /><TextInput keyboardType="decimal-pad" onChangeText={setTransactionAmount} placeholder="Amount" style={styles.financeInput} value={transactionAmount} /></View>
+              <Pressable disabled={financeLoading} onPress={addTransaction} style={styles.financeButton}><Text style={styles.primaryButtonText}>Save transaction</Text></Pressable>
+            </View>
           </>) : (<>
             {messages.length === 0 && <Text style={styles.hint}>Try: “I need to pay rent for the next two years.”</Text>}
             {messages.map((item) => (
@@ -346,6 +512,16 @@ const styles = StyleSheet.create({
   reminderType: { color: "#4d5dcd", fontSize: 11, fontWeight: "800", letterSpacing: 1 },
   reminderTitle: { color: "#19213f", fontSize: 17, fontWeight: "800" },
   reminderDetail: { color: "#65708a", fontSize: 14, lineHeight: 20 },
+  goalCard: { backgroundColor: "#ffffff", borderColor: "#d8dcec", borderRadius: 12, borderWidth: 1, gap: 7, padding: 16 },
+  goalHeading: { alignItems: "center", flexDirection: "row", justifyContent: "space-between" }, goalPercent: { color: "#4355c5", fontWeight: "800" },
+  progressTrack: { backgroundColor: "#e5e8f3", borderRadius: 5, height: 9, overflow: "hidden" }, progressFill: { backgroundColor: "#39a276", borderRadius: 5, height: "100%" },
+  financeCard: { backgroundColor: "#ffffff", borderColor: "#d8dcec", borderRadius: 12, borderWidth: 1, gap: 10, padding: 16 },
+  financeAmount: { color: "#19213f", fontSize: 28, fontWeight: "800" },
+  financeInput: { backgroundColor: "#f2f3f8", borderRadius: 8, flex: 1, fontSize: 14, minHeight: 42, paddingHorizontal: 11, paddingVertical: 9 },
+  inlineForm: { alignItems: "center", flexDirection: "row", gap: 8 }, financeButton: { alignItems: "center", backgroundColor: "#4355c5", borderRadius: 8, padding: 12 },
+  monthlyTotals: { flexDirection: "row", flexWrap: "wrap", gap: 12 }, incomeText: { color: "#177851", fontSize: 14, fontWeight: "700" }, expenseText: { color: "#ae3d3d", fontSize: 14, fontWeight: "700" }, netText: { color: "#3647ad", fontSize: 14, fontWeight: "700" },
+  transactionCard: { alignItems: "center", backgroundColor: "#ffffff", borderColor: "#d8dcec", borderRadius: 12, borderWidth: 1, flexDirection: "row", justifyContent: "space-between", padding: 15 },
+  typeButtons: { flexDirection: "row", gap: 8 }, typeButton: { backgroundColor: "#e9ebff", borderRadius: 8, paddingHorizontal: 12, paddingVertical: 9 }, typeButtonSelected: { backgroundColor: "#cfd5ff" }, typeButtonText: { color: "#3647ad", fontSize: 13, fontWeight: "700" },
   reminderActions: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 5 },
   completeAction: { backgroundColor: "#269b70", borderRadius: 8, paddingHorizontal: 11, paddingVertical: 8 }, completeActionText: { color: "#ffffff", fontSize: 13, fontWeight: "700" },
   secondaryAction: { backgroundColor: "#e9ebff", borderRadius: 8, paddingHorizontal: 11, paddingVertical: 8 }, secondaryActionText: { color: "#3647ad", fontSize: 13, fontWeight: "700" },

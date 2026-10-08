@@ -67,6 +67,57 @@ export type DashboardReminder = {
 export type DashboardData = {
   today: DashboardReminder[];
   upcoming: DashboardReminder[];
+  savingsGoals: SavingsGoalSummary[];
+};
+
+export type SavingsGoal = {
+  id: string;
+  title: string;
+  target_amount: number | string;
+  saved_amount: number | string;
+  currency: string;
+  monthly_contribution: number | string | null;
+  target_date: string | null;
+  description: string | null;
+  reference_url: string | null;
+  status: "active" | "completed" | "archived";
+};
+
+export type SavingsGoalSummary = {
+  id: string;
+  title: string;
+  targetAmount: number;
+  savedAmount: number;
+  remainingAmount: number;
+  currency: string;
+  monthlyContribution: number | null;
+  targetDate: string | null;
+  estimatedCompletionDate: string | null;
+  progressPercent: number;
+  description: string | null;
+  referenceUrl: string | null;
+  status: "active" | "completed" | "archived";
+};
+
+export type FinanceSummary = {
+  profile: { availableBalance: number; currency: string } | null;
+  month: {
+    start: string;
+    end: string;
+    totalsByCurrency: Array<{ currency: string; income: number; expenses: number; net: number }>;
+  };
+  savingsGoals: SavingsGoalSummary[];
+};
+
+export type FinancialTransaction = {
+  id: string;
+  transaction_type: "income" | "expense";
+  title: string;
+  amount: number | string;
+  currency: string;
+  category: string | null;
+  occurred_at: string;
+  notes: string | null;
 };
 
 const apiBaseUrl = process.env.EXPO_PUBLIC_API_BASE_URL?.replace(/\/$/, "");
@@ -78,13 +129,13 @@ function requireApiBaseUrl() {
   return apiBaseUrl;
 }
 
-async function request(path: string, accessToken: string, body: object) {
+async function request(path: string, accessToken: string, body: object, method = "POST") {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 60_000);
 
   try {
     const response = await fetch(`${requireApiBaseUrl()}${path}`, {
-      method: "POST",
+      method,
       headers: {
         Authorization: `Bearer ${accessToken}`,
         "Content-Type": "application/json",
@@ -133,7 +184,50 @@ export async function loadDashboard(accessToken: string) {
     throw new Error(payload.message ?? "Dashboard could not be loaded.");
   }
 
-  return { today: payload.today ?? [], upcoming: payload.upcoming ?? [] };
+  return { today: payload.today ?? [], upcoming: payload.upcoming ?? [], savingsGoals: payload.savingsGoals ?? [] };
+}
+
+async function readRequest<T>(path: string, accessToken: string) {
+  const response = await fetch(`${requireApiBaseUrl()}${path}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  const payload = (await response.json()) as T & { message?: string };
+  if (!response.ok) throw new Error(payload.message ?? "Request failed.");
+  return payload;
+}
+
+export async function loadFinanceSummary(accessToken: string) {
+  return readRequest<FinanceSummary>("/api/v1/finance/summary", accessToken);
+}
+
+export async function loadFinancialTransactions(accessToken: string) {
+  const payload = await readRequest<{ transactions?: FinancialTransaction[] }>("/api/v1/financial-transactions", accessToken);
+  return payload.transactions ?? [];
+}
+
+export async function saveFinancialProfile(accessToken: string, availableBalance: number, currency = "MYR") {
+  return request("/api/v1/finance/profile", accessToken, { availableBalance, currency }, "PUT");
+}
+
+export async function createSavingsGoal(accessToken: string, input: {
+  title: string;
+  targetAmount: number;
+  savedAmount?: number;
+  monthlyContribution?: number | null;
+  currency?: string;
+}) {
+  return request("/api/v1/savings-goals", accessToken, input);
+}
+
+export async function createFinancialTransaction(accessToken: string, input: {
+  transactionType: "income" | "expense";
+  title: string;
+  amount: number;
+  currency?: string;
+  category?: string;
+  occurredAt: string;
+}) {
+  return request("/api/v1/financial-transactions", accessToken, input);
 }
 
 export async function askAgent(accessToken: string, message: string, draft: AgentDraft, oneTimeDraft: OneTimeItemDraft) {
