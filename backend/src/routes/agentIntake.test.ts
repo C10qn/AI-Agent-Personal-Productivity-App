@@ -17,6 +17,8 @@ import {
 } from "../lib/agentIntake.js";
 import {
   asksForTodaySchedule,
+  asksForFinanceSummary,
+  buildFinanceSummaryAnswer,
   buildTodayScheduleAnswer,
   hasPendingOneTimeIntake,
   hasPendingProductivityFollowUp,
@@ -109,6 +111,15 @@ describe("agent intake response", () => {
     expect(answer).toContain("9:00 AM\nPay rent");
     expect(answer).toContain("4:00 PM\nTake vitamin D");
     expect(answer).not.toContain("Tomorrow's class");
+  });
+
+  it("answers this month's food spending only from saved transactions", () => {
+    expect(asksForFinanceSummary("How much did I spend on food this month?")).toBe(true);
+    expect(buildFinanceSummaryAnswer("How much did I spend on food this month?", [
+      { transaction_type: "expense", amount: "13", currency: "MYR", category: "Food" },
+      { transaction_type: "expense", amount: "25", currency: "MYR", category: "Transport" },
+      { transaction_type: "income", amount: "500", currency: "MYR", category: "Allowance" },
+    ])).toBe("Your recorded food spending for this month:\n\nMYR 13");
   });
 
   it("accepts a question with selectable options", () => {

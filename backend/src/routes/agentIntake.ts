@@ -15,6 +15,7 @@ import {
 } from "../lib/agentIntake.js";
 import { isExplicitWebSearchRequest, routeAgentMessage } from "../lib/agentRouter.js";
 import { createWebBriefing, type WebSearchResult } from "../lib/webSearch.js";
+import { malaysiaMonthWindow, summarizeMonthlyTransactions } from "../lib/finance.js";
 import { storeShortLivedConversation } from "./agentMessages.js";
 import { createSupabaseClient } from "../lib/supabase.js";
 import {
@@ -68,6 +69,41 @@ export function hasPendingProductivityFollowUp(conversation: Array<{ role: "user
 
 export function asksForTodaySchedule(message: string) {
   return /\b(?:what|which).*(?:reminders?|plans?|things?|schedule|appointments?|activities).*(?:today|for today)\b|\bwhat do i have today\b/i.test(message);
+}
+
+export function asksForFinanceSummary(message: string) {
+  return /\b(?:how much|what).*(?:spend|spent|expenses?|income|earn|earned|received)\b|\b(?:my|this month'?s?)\s+(?:spending|expenses?|income)\b/i.test(message);
+}
+
+function requestedTransactionType(message: string) {
+  return /\b(?:income|earn|earned|received)\b/i.test(message) && !/\b(?:spend|spent|expense)\b/i.test(message)
+    ? "income" as const
+    : "expense" as const;
+}
+
+function requestedCategory(message: string) {
+  return message.match(/\bon\s+([\p{L}\p{N} &'/-]+?)(?=\s+(?:this|for|in)\s+month\b|[?!.]*$)/iu)?.[1]?.trim() ?? null;
+}
+
+export function buildFinanceSummaryAnswer(
+  message: string,
+  transactions: Array<{ transaction_type: "income" | "expense"; amount: number | string; currency: string; category: string | null }>,
+) {
+  const transactionType = requestedTransactionType(message);
+  const category = requestedCategory(message);
+  const matchingTransactions = transactions.filter((transaction) => (
+    transaction.transaction_type === transactionType
+    && (!category || transaction.category?.toLowerCase() === category.toLowerCase())
+  ));
+  const totals = summarizeMonthlyTransactions(matchingTransactions).map((total) => (
+    transactionType === "income"
+      ? { currency: total.currency, amount: total.income }
+      : { currency: total.currency, amount: total.expenses }
+  )).filter((total) => total.amount > 0);
+  const subject = category ? `${category} ${transactionType === "income" ? "income" : "spending"}` : transactionType === "income" ? "income" : "spending";
+
+  if (totals.length === 0) return `You do not have any recorded ${subject} for this month.`;
+  return `Your recorded ${subject} for this month:\n\n${totals.map((total) => `${total.currency} ${total.amount.toLocaleString("en-MY", { maximumFractionDigits: 2 })}`).join("\n")}`;
 }
 
 function malaysiaDayKey(value: string | Date) {
@@ -164,6 +200,12 @@ agentIntakeRouter.post("/", (request, response, next) => {
     itemType: "task" | "appointment" | "payment";
     notes: string;
     scheduledAt: string;
+  }> = [];
+  let monthlyFinanceTransactions: Array<{
+    transaction_type: "income" | "expense";
+    amount: number | string;
+    currency: string;
+    category: string | null;
   }> = [];
 
   if (!isAgentDemoMode()) {
@@ -304,6 +346,24 @@ agentIntakeRouter.post("/", (request, response, next) => {
           : []
       ));
     }
+
+    if (asksForFinanceSummary(parsed.data.message)) {
+      const { start, end } = malaysiaMonthWindow();
+      const { data: financeTransactions, error: financeTransactionsError } = await createSupabaseClient(
+        authenticatedRequest.auth.accessToken,
+      )
+        .from("financial_transactions")
+        .select("transaction_type, amount, currency, category")
+        .eq("user_id", authenticatedRequest.auth.userId)
+        .gte("occurred_at", start)
+        .lt("occurred_at", end);
+
+      if (financeTransactionsError) {
+        response.status(500).json({ message: "Your recorded financial information could not be loaded." });
+        return;
+      }
+      monthlyFinanceTransactions = financeTransactions ?? [];
+    }
   }
 
   if (!isAgentDemoMode()) {
@@ -320,6 +380,36 @@ agentIntakeRouter.post("/", (request, response, next) => {
   }
 
   try {
+    if (asksForFinanceSummary(parsed.data.message)) {
+      const agentResponse = {
+        action: "answer_conversation" as const,
+        question: buildFinanceSummaryAnswer(parsed.data.message, monthlyFinanceTransactions),
+        field: null,
+        options: [],
+        allowFreeText: true,
+        occurrenceId: null,
+        reminderSource: null,
+        deferDays: null,
+        draft: parsed.data.draft ?? emptyAgentDraft,
+        oneTimeDraft: parsed.data.oneTimeDraft ?? emptyOneTimeItemDraft,
+        savingsGoalDraft: parsed.data.savingsGoalDraft ?? emptySavingsGoalDraft,
+      };
+
+      if (!isAgentDemoMode()) {
+        const authenticatedRequest = request as AuthenticatedRequest;
+        try {
+          await storeShortLivedConversation(authenticatedRequest.auth.accessToken, authenticatedRequest.auth.userId, [
+            { role: "agent", content: agentResponse.question },
+          ]);
+        } catch {
+          // The database answer remains useful when short-lived history is unavailable.
+        }
+      }
+
+      response.json(agentResponse);
+      return;
+    }
+
     if (asksForTodaySchedule(parsed.data.message)) {
       const agentResponse = {
         action: "answer_conversation" as const,
