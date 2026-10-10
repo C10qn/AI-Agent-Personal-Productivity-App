@@ -93,6 +93,20 @@ export type DashboardData = {
   savingsGoals: SavingsGoalSummary[];
 };
 
+export type RecurringPlan = {
+  id: string;
+  title: string;
+  plan_type: "payment" | "activity" | "agent_task";
+  amount: number | string | null;
+  currency: string | null;
+  frequency: "daily" | "weekly" | "monthly" | "yearly" | "custom";
+  starts_at: string;
+  ends_at: string | null;
+  status: "active" | "paused" | "completed" | "cancelled";
+  calendar_sync_enabled: boolean;
+  created_at: string;
+};
+
 export type SavingsGoal = {
   id: string;
   title: string;
@@ -208,6 +222,11 @@ export async function loadDashboard(accessToken: string) {
   }
 
   return { today: payload.today ?? [], upcoming: payload.upcoming ?? [], savingsGoals: payload.savingsGoals ?? [] };
+}
+
+export async function loadRecurringPlans(accessToken: string) {
+  const payload = await readRequest<{ plans?: RecurringPlan[] }>("/api/v1/recurring-plans", accessToken);
+  return payload.plans ?? [];
 }
 
 async function readRequest<T>(path: string, accessToken: string) {

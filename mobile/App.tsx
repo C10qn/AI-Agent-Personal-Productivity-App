@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Linking,
+  Modal,
   Platform,
   Pressable,
   SafeAreaView,
@@ -11,6 +12,7 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from "react-native";
 import type { Session } from "@supabase/supabase-js";
 
@@ -29,6 +31,7 @@ import {
   rescheduleDashboardReminder,
   loadFinanceSummary,
   loadFinancialTransactions,
+  loadRecurringPlans,
   saveFinancialProfile,
   type AgentDraft,
   type AgentResponse,
@@ -37,6 +40,7 @@ import {
   type FinanceSummary,
   type FinancialTransactionDraft,
   type FinancialTransaction,
+  type RecurringPlan,
   type OneTimeItemDraft,
   type SavingsGoalDraft,
   type WebSource,
@@ -88,7 +92,7 @@ const emptyFinancialTransactionDraft: FinancialTransactionDraft = {
 };
 
 type Message = { id: string; role: "user" | "agent"; text: string; sources?: WebSource[] };
-type Screen = "agent" | "dashboard" | "finance";
+type Screen = "agent" | "dashboard" | "finance" | "recurring" | "schedule";
 
 const isAgentDemoMode = process.env.EXPO_PUBLIC_AGENT_DEMO_MODE === "true";
 
@@ -134,14 +138,54 @@ function tomorrowDateInput() {
   return `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, "0")}-${String(tomorrow.getDate()).padStart(2, "0")}`;
 }
 
+function startOfWeek(date: Date) {
+  const start = new Date(date);
+  const weekday = start.getDay();
+  start.setDate(start.getDate() - ((weekday + 6) % 7));
+  start.setHours(0, 0, 0, 0);
+  return start;
+}
+
+function sameLocalDay(left: Date, right: Date) {
+  return left.getFullYear() === right.getFullYear()
+    && left.getMonth() === right.getMonth()
+    && left.getDate() === right.getDate();
+}
+
+function formatTime(value: string) {
+  return new Date(value).toLocaleTimeString("en-MY", { hour: "numeric", minute: "2-digit" });
+}
+
+function greetingForNow() {
+  const hour = new Date().getHours();
+  return hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+}
+
+function repeatLabel(frequency: RecurringPlan["frequency"]) {
+  return frequency === "daily" ? "Every day" : frequency === "weekly" ? "Every week" : frequency === "monthly" ? "Every month" : frequency === "yearly" ? "Every year" : "Custom repeat";
+}
+
 export default function App() {
+  const { width } = useWindowDimensions();
   const [session, setSession] = useState<Session | null>(null);
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
-  const [screen, setScreen] = useState<Screen>("agent");
+  const [screen, setScreen] = useState<Screen>("dashboard");
   const [dashboard, setDashboard] = useState<DashboardData>({ today: [], upcoming: [], savingsGoals: [] });
   const [dashboardError, setDashboardError] = useState<string | null>(null);
   const [dashboardActionId, setDashboardActionId] = useState<string | null>(null);
+  const [recurringPlans, setRecurringPlans] = useState<RecurringPlan[]>([]);
+  const [recurringError, setRecurringError] = useState<string | null>(null);
+  const [selectedScheduleDate, setSelectedScheduleDate] = useState(new Date());
+  const [expandedScheduleId, setExpandedScheduleId] = useState<string | null>(null);
+  const [activityModalVisible, setActivityModalVisible] = useState(false);
+  const [activityTitle, setActivityTitle] = useState("");
+  const [activityDate, setActivityDate] = useState("");
+  const [activityTime, setActivityTime] = useState("09:00");
+  const [activityNotes, setActivityNotes] = useState("");
+  const [activityRepeat, setActivityRepeat] = useState<"none" | "daily" | "weekly" | "monthly">("none");
+  const [activitySaving, setActivitySaving] = useState(false);
+  const [activityFormError, setActivityFormError] = useState<string | null>(null);
   const [rescheduleReminder, setRescheduleReminder] = useState<DashboardReminder | null>(null);
   const [rescheduleDate, setRescheduleDate] = useState("");
   const [draft, setDraft] = useState<AgentDraft>(emptyDraft);
@@ -189,7 +233,7 @@ export default function App() {
   }, [session]);
 
   useEffect(() => {
-    if (!session || screen !== "dashboard") return;
+    if (!session || !["dashboard", "schedule"].includes(screen)) return;
 
     setDashboardError(null);
     loadDashboard(session.access_token)
@@ -197,6 +241,15 @@ export default function App() {
       .catch((error) => {
         setDashboardError(error instanceof Error ? error.message : "Dashboard could not be loaded.");
       });
+    if (screen === "dashboard") void refreshFinance();
+  }, [screen, session]);
+
+  useEffect(() => {
+    if (!session || screen !== "recurring") return;
+    setRecurringError(null);
+    loadRecurringPlans(session.access_token)
+      .then(setRecurringPlans)
+      .catch((error) => setRecurringError(error instanceof Error ? error.message : "Recurring plans could not be loaded."));
   }, [screen, session]);
 
   useEffect(() => {
@@ -295,6 +348,56 @@ export default function App() {
     } catch (error) {
       setFinanceError(error instanceof Error ? error.message : "The transaction could not be saved.");
       setFinanceLoading(false);
+    }
+  }
+
+  function openActivityEditor(defaultRepeat: "none" | "daily" | "weekly" | "monthly" = "none") {
+    const selected = selectedScheduleDate;
+    setActivityTitle("");
+    setActivityNotes("");
+    setActivityDate(`${selected.getFullYear()}-${String(selected.getMonth() + 1).padStart(2, "0")}-${String(selected.getDate()).padStart(2, "0")}`);
+    setActivityTime("09:00");
+    setActivityRepeat(defaultRepeat);
+    setActivityFormError(null);
+    setActivityModalVisible(true);
+  }
+
+  async function saveManualActivity() {
+    if (!session) return;
+    if (!activityTitle.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(activityDate) || !/^\d{2}:\d{2}$/.test(activityTime)) {
+      setActivityFormError("Add a title, date, and time.");
+      return;
+    }
+    const startsAt = `${activityDate}T${activityTime}:00+08:00`;
+    setActivitySaving(true);
+    setActivityFormError(null);
+    try {
+      if (activityRepeat === "none") {
+        await confirmOneTimeItem(session.access_token, {
+          title: activityTitle.trim(),
+          itemType: "task",
+          scheduledAt: startsAt,
+          notes: activityNotes.trim() || null,
+          reminderOffsets: [],
+        });
+      } else {
+        await confirmRecurringPlan(session.access_token, {
+          ...emptyDraft,
+          title: activityTitle.trim(),
+          description: activityNotes.trim() || null,
+          planType: "activity",
+          frequency: activityRepeat,
+          startsAt,
+          calendarSyncEnabled: true,
+        });
+      }
+      setActivityModalVisible(false);
+      await refreshDashboard();
+      if (activityRepeat !== "none") setScreen("recurring");
+    } catch (error) {
+      setActivityFormError(error instanceof Error ? error.message : "The activity could not be saved.");
+    } finally {
+      setActivitySaving(false);
     }
   }
 
@@ -430,6 +533,54 @@ export default function App() {
     }
   }
 
+  const selectedDayItems = useMemo(() => [...dashboard.today, ...dashboard.upcoming]
+    .filter((item) => sameLocalDay(new Date(item.effectiveFor), selectedScheduleDate))
+    .sort((left, right) => left.effectiveFor.localeCompare(right.effectiveFor)), [dashboard, selectedScheduleDate]);
+  const weekDays = useMemo(() => Array.from({ length: 7 }, (_, index) => {
+    const date = startOfWeek(selectedScheduleDate);
+    date.setDate(date.getDate() + index);
+    return date;
+  }), [selectedScheduleDate]);
+  const isWide = width >= 768;
+  const activeRecurringPlans = recurringPlans.filter((plan) => plan.status === "active");
+  const pausedRecurringPlans = recurringPlans.filter((plan) => plan.status === "paused");
+
+  function renderAgendaItem(reminder: DashboardReminder) {
+    const actionId = `${reminder.source}-${reminder.id}`;
+    const isUpdating = dashboardActionId === actionId;
+    return <View key={actionId} style={styles.agendaItem}>
+      <Text style={styles.agendaTime}>{formatTime(reminder.effectiveFor)}</Text>
+      <Text numberOfLines={1} style={styles.agendaTitle}>{reminder.title}</Text>
+      <Pressable accessibilityLabel={`Complete ${reminder.title}`} disabled={isUpdating} onPress={() => completeReminder(reminder)} style={styles.checkButton}>
+        <Text style={styles.checkButtonText}>{isUpdating ? "…" : "✓"}</Text>
+      </Pressable>
+    </View>;
+  }
+
+  function renderScheduleItem(reminder: DashboardReminder) {
+    const id = `${reminder.source}-${reminder.id}`;
+    const isExpanded = expandedScheduleId === id;
+    return <Pressable key={id} onPress={() => setExpandedScheduleId(isExpanded ? null : id)} style={styles.scheduleItem}>
+      <Text style={styles.scheduleTime}>{formatTime(reminder.effectiveFor)}</Text>
+      <View style={styles.scheduleCard}>
+        <Text style={styles.scheduleStatus}>{reminder.status.toUpperCase()}</Text>
+        <Text style={styles.scheduleTitle}>{reminder.title}</Text>
+        {isExpanded && <View style={styles.scheduleExpanded}>
+          <Text style={styles.reminderDetail}>{formatReminderDetails(reminder)}</Text>
+          <View style={styles.detailActions}><Pressable style={styles.outlineAction}><Text style={styles.outlineActionText}>Edit</Text></Pressable><Pressable style={styles.destructiveAction}><Text style={styles.destructiveActionText}>Delete</Text></Pressable></View>
+        </View>}
+      </View>
+    </Pressable>;
+  }
+
+  function renderRecurringCard(plan: RecurringPlan) {
+    const isPaused = plan.status === "paused";
+    return <Pressable key={plan.id} style={[styles.recurringCard, isPaused && styles.pausedCard]}>
+      <View style={styles.recurringCardHeader}><View><Text style={styles.recurringTitle}>{plan.title}</Text><Text style={styles.reminderDetail}>{repeatLabel(plan.frequency)} · Starts {formatDraftDate(plan.starts_at)}</Text></View><Pressable accessibilityLabel={`Manage ${plan.title}`} hitSlop={8} style={styles.moreButton}><Text style={styles.moreButtonText}>•••</Text></Pressable></View>
+      {plan.amount && plan.currency ? <Text style={styles.recurringAmount}>{formatMoney(plan.amount, plan.currency)}</Text> : <Text style={styles.recurringStatus}>{isPaused ? "Paused" : "Active"}</Text>}
+    </Pressable>;
+  }
+
   if (!session) {
     return <AuthScreen />;
   }
@@ -437,30 +588,37 @@ export default function App() {
   return (
     <SafeAreaView style={styles.page}>
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.flex}>
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.eyebrow}>YOUR AGENT</Text>
-            <Text style={styles.headerTitle}>{screen === "agent" ? "Plan something" : screen === "dashboard" ? "Your dashboard" : "Your finances"}</Text>
-          </View>
-          <View style={styles.headerActions}>
-            <Pressable onPress={() => setScreen("agent")}><Text style={styles.dashboardLink}>Agent</Text></Pressable>
-            <Pressable onPress={() => setScreen("dashboard")}><Text style={styles.dashboardLink}>Dashboard</Text></Pressable>
-            <Pressable onPress={() => setScreen("finance")}><Text style={styles.dashboardLink}>Finance</Text></Pressable>
-            <Pressable onPress={() => supabase.auth.signOut()}><Text style={styles.signOut}>Sign out</Text></Pressable>
-          </View>
+        <View style={styles.topAppBar}>
+          <Text style={styles.topAppBarTitle}>{screen === "dashboard" ? "Dashboard" : screen === "recurring" ? "Recurring" : screen === "schedule" ? "Schedule" : screen === "finance" ? "Finance" : "Agent"}</Text>
+          <Pressable accessibilityLabel="Account and settings" onPress={() => supabase.auth.signOut()} style={styles.accountButton}><Text style={styles.accountIcon}>◯</Text></Pressable>
         </View>
-        <ScrollView contentContainerStyle={styles.messages}>
+        <View style={styles.appShell}>
+          {isWide && <View style={styles.navigationRail}>
+            {([ ["dashboard", "⌂", "Dashboard"], ["recurring", "☑", "Recurring"], ["agent", "⌕", "Agent"], ["schedule", "▣", "Schedule"], ["finance", "$", "Finance"] ] as const).map(([target, icon, label]) => <Pressable key={target} onPress={() => setScreen(target)} style={[styles.railDestination, screen === target && styles.railDestinationActive]}><Text style={styles.navIcon}>{icon}</Text><Text style={[styles.railLabel, screen === target && styles.railLabelActive]}>{label}</Text></Pressable>)}
+          </View>}
+        <ScrollView contentContainerStyle={[styles.messages, isWide && styles.wideMessages]}>
           {screen === "dashboard" ? (<>
-            <Text style={styles.sectionTitle}>Today</Text>
+            <View style={styles.greeting}><Text style={styles.greetingTitle}>{greetingForNow()}</Text><Text style={styles.greetingDate}>{new Date().toLocaleDateString("en-MY", { weekday: "long", day: "numeric", month: "long" })}</Text></View>
             {dashboardError && <Text style={styles.errorText}>{dashboardError}</Text>}
-            {!dashboardError && dashboard.today.length === 0 && <Text style={styles.emptyCard}>No reminders scheduled for today.</Text>}
-            {dashboard.today.map(renderReminderCard)}
-            <Text style={styles.sectionTitle}>All upcoming reminders</Text>
-            {!dashboardError && dashboard.upcoming.length === 0 && <Text style={styles.emptyCard}>Your agent has not created any upcoming reminders yet.</Text>}
-            {dashboard.upcoming.map(renderReminderCard)}
-            <Text style={styles.sectionTitle}>Savings goals</Text>
-            {!dashboardError && dashboard.savingsGoals.length === 0 && <Text style={styles.emptyCard}>Add a savings goal in Finance to track your progress here.</Text>}
+            <View style={styles.agendaCard}>
+              <View style={styles.agendaHeading}><Text style={styles.sectionTitle}>Today’s agenda</Text><Pressable onPress={() => setScreen("schedule")}><Text style={styles.viewSchedule}>View full schedule</Text></Pressable></View>
+              <ScrollView nestedScrollEnabled style={styles.agendaList} contentContainerStyle={styles.agendaListContent}>
+                {!dashboardError && dashboard.today.length === 0 ? <Text style={styles.agendaEmpty}>Nothing planned for today</Text> : dashboard.today.map(renderAgendaItem)}
+              </ScrollView>
+            </View>
             {dashboard.savingsGoals.map(renderSavingsGoalCard)}
+            {finance?.month.totalsByCurrency.length ? <View style={styles.monthCard}><Text style={styles.sectionTitle}>This month</Text>{finance.month.totalsByCurrency.map((total) => <View key={total.currency} style={styles.monthlyDashboardRow}><Text style={styles.reminderTitle}>{total.currency}</Text><Text style={styles.incomeText}>Income {formatMoney(total.income, total.currency)}</Text><Text style={styles.expenseText}>Spent {formatMoney(total.expenses, total.currency)}</Text><Text style={styles.netText}>Net {formatMoney(total.net, total.currency)}</Text></View>)}</View> : null}
+          </>) : screen === "schedule" ? (<>
+            <View style={styles.scheduleTopRow}><Pressable onPress={() => openActivityEditor()} style={styles.addButton}><Text style={styles.addButtonText}>+ Add</Text></Pressable></View>
+            <View style={styles.monthHeading}><Pressable onPress={() => { const next = new Date(selectedScheduleDate); next.setDate(next.getDate() - 7); setSelectedScheduleDate(next); }}><Text style={styles.monthArrow}>‹</Text></Pressable><Text style={styles.monthTitle}>{selectedScheduleDate.toLocaleDateString("en-MY", { month: "long", year: "numeric" })}</Text><Pressable onPress={() => { const next = new Date(selectedScheduleDate); next.setDate(next.getDate() + 7); setSelectedScheduleDate(next); }}><Text style={styles.monthArrow}>›</Text></Pressable></View>
+            <View style={styles.weekStrip}>{weekDays.map((day) => <Pressable key={day.toISOString()} onPress={() => setSelectedScheduleDate(day)} style={styles.weekDay}><Text style={styles.weekdayName}>{day.toLocaleDateString("en-MY", { weekday: "short" })}</Text><View style={[styles.weekdayNumber, sameLocalDay(day, selectedScheduleDate) && styles.weekdayNumberSelected]}><Text style={[styles.weekdayNumberText, sameLocalDay(day, selectedScheduleDate) && styles.weekdayNumberTextSelected]}>{day.getDate()}</Text></View></Pressable>)}</View>
+            <View style={styles.selectedDateRow}><Text style={styles.selectedDate}>{selectedScheduleDate.toLocaleDateString("en-MY", { weekday: "long", day: "numeric", month: "long" })}</Text><Pressable onPress={() => setSelectedScheduleDate(new Date())}><Text style={styles.viewSchedule}>Today</Text></Pressable></View>
+            {dashboardError && <Text style={styles.errorText}>{dashboardError}</Text>}
+            {!dashboardError && selectedDayItems.length === 0 ? <Text style={styles.emptyCard}>Nothing planned for this day.</Text> : selectedDayItems.map(renderScheduleItem)}
+          </>) : screen === "recurring" ? (<>
+            <View style={styles.pageActionRow}><Text style={styles.sectionTitle}>Recurring plans</Text><Pressable onPress={() => openActivityEditor("weekly")} style={styles.addButton}><Text style={styles.addButtonText}>+ Add</Text></Pressable></View>
+            {recurringError && <Text style={styles.errorText}>{recurringError}</Text>}
+            {activeRecurringPlans.length === 0 && pausedRecurringPlans.length === 0 && !recurringError ? <Text style={styles.emptyCard}>No recurring activities yet.</Text> : <><Text style={styles.sectionTitle}>Active</Text>{activeRecurringPlans.map(renderRecurringCard)}{pausedRecurringPlans.length > 0 && <><Text style={styles.sectionTitle}>Paused</Text>{pausedRecurringPlans.map(renderRecurringCard)}</>}</>}
           </>) : screen === "finance" ? (<>
             {financeError && <Text style={styles.errorText}>{financeError}</Text>}
             {financeLoading && !finance && <View style={styles.thinkingRow}><ActivityIndicator color="#4355c5" /><Text style={styles.thinkingText}>Loading finances…</Text></View>}
@@ -536,6 +694,21 @@ export default function App() {
             {loading ? <ActivityIndicator color="#ffffff" /> : <Text style={styles.primaryButtonText}>Send</Text>}
           </Pressable>
         </View>}
+        </View>
+        {!isWide && <View style={styles.bottomNavigation}>
+          {([ ["dashboard", "⌂", "Dashboard"], ["recurring", "☑", "Recurring"], ["agent", "⌕", "Agent"], ["schedule", "▣", "Schedule"], ["finance", "$", "Finance"] ] as const).map(([target, icon, label]) => <Pressable key={target} onPress={() => setScreen(target)} style={styles.bottomDestination}><View style={[styles.bottomIndicator, screen === target && styles.bottomIndicatorActive]}><Text style={styles.navIcon}>{icon}</Text></View><Text style={[styles.bottomLabel, screen === target && styles.bottomLabelActive]}>{label}</Text></Pressable>)}
+        </View>}
+        <Modal animationType="fade" transparent visible={activityModalVisible} onRequestClose={() => setActivityModalVisible(false)}>
+          <View style={styles.modalBackdrop}><View style={styles.activityModal}>
+            <Text style={styles.modalTitle}>Create activity</Text>
+            <TextInput onChangeText={setActivityTitle} placeholder="Title" style={styles.modalInput} value={activityTitle} />
+            <View style={styles.modalRow}><TextInput onChangeText={setActivityDate} placeholder="YYYY-MM-DD" style={[styles.modalInput, styles.modalInputHalf]} value={activityDate} /><TextInput onChangeText={setActivityTime} placeholder="09:00" style={[styles.modalInput, styles.modalInputHalf]} value={activityTime} /></View>
+            <TextInput multiline onChangeText={setActivityNotes} placeholder="Notes (optional)" style={styles.modalInput} value={activityNotes} />
+            <Text style={styles.modalFieldLabel}>Repeat</Text><View style={styles.repeatChoices}>{(["none", "daily", "weekly", "monthly"] as const).map((option) => <Pressable key={option} onPress={() => setActivityRepeat(option)} style={[styles.repeatChoice, activityRepeat === option && styles.repeatChoiceSelected]}><Text style={[styles.repeatChoiceText, activityRepeat === option && styles.repeatChoiceTextSelected]}>{option === "none" ? "Does not repeat" : option[0].toUpperCase() + option.slice(1)}</Text></Pressable>)}</View>
+            {activityFormError && <Text style={styles.modalError}>{activityFormError}</Text>}
+            <View style={styles.modalActions}><Pressable onPress={() => setActivityModalVisible(false)} style={styles.modalCancel}><Text style={styles.outlineActionText}>Cancel</Text></Pressable><Pressable disabled={activitySaving} onPress={saveManualActivity} style={styles.modalSave}><Text style={styles.primaryButtonText}>{activitySaving ? "Saving…" : "Save"}</Text></Pressable></View>
+          </View></View>
+        </Modal>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -583,5 +756,16 @@ const styles = StyleSheet.create({
   confirmButton: { alignItems: "center", backgroundColor: "#269b70", borderRadius: 12, marginTop: 4, padding: 16 },
   composer: { alignItems: "flex-end", backgroundColor: "#ffffff", borderTopColor: "#e6e8f0", borderTopWidth: 1, flexDirection: "row", gap: 10, padding: 12 },
   composerInput: { backgroundColor: "#f2f3f8", borderRadius: 12, flex: 1, fontSize: 16, maxHeight: 100, minHeight: 50, padding: 13 },
-  sendButton: { alignItems: "center", backgroundColor: "#4355c5", borderRadius: 12, justifyContent: "center", minHeight: 50, paddingHorizontal: 16 },
+  sendButton: { alignItems: "center", backgroundColor: "#2563eb", borderRadius: 20, justifyContent: "center", minHeight: 50, paddingHorizontal: 16 },
+  topAppBar: { alignItems: "center", backgroundColor: "#ffffff", borderBottomColor: "#e2e8f0", borderBottomWidth: 1, flexDirection: "row", height: 64, justifyContent: "space-between", paddingHorizontal: 20 },
+  topAppBarTitle: { color: "#0f172a", fontSize: 22, fontWeight: "700" },
+  accountButton: { alignItems: "center", backgroundColor: "#f1f5f9", borderRadius: 24, height: 42, justifyContent: "center", width: 42 }, accountIcon: { color: "#0f172a", fontSize: 26 },
+  appShell: { flex: 1, flexDirection: "row" }, navigationRail: { backgroundColor: "#f8fafc", borderRightColor: "#e2e8f0", borderRightWidth: 1, gap: 8, padding: 16, width: 138 }, railDestination: { alignItems: "center", borderRadius: 18, gap: 5, paddingVertical: 12 }, railDestinationActive: { backgroundColor: "#dbeafe" }, navIcon: { color: "#1e3a8a", fontSize: 19, fontWeight: "700" }, railLabel: { color: "#64748b", fontSize: 12, fontWeight: "600" }, railLabelActive: { color: "#1d4ed8", fontWeight: "800" },
+  bottomNavigation: { alignItems: "center", backgroundColor: "#f1f5f9", borderTopColor: "#e2e8f0", borderTopWidth: 1, flexDirection: "row", height: 80, justifyContent: "space-around", paddingHorizontal: 4 }, bottomDestination: { alignItems: "center", flex: 1, gap: 2 }, bottomIndicator: { alignItems: "center", borderRadius: 18, height: 32, justifyContent: "center", width: 52 }, bottomIndicatorActive: { backgroundColor: "#dbeafe" }, bottomLabel: { color: "#64748b", fontSize: 10, fontWeight: "600" }, bottomLabelActive: { color: "#1d4ed8", fontWeight: "800" },
+  wideMessages: { maxWidth: 1280, padding: 28, width: "100%" }, greeting: { gap: 4, marginBottom: 4 }, greetingTitle: { color: "#0f172a", fontSize: 28, fontWeight: "700" }, greetingDate: { color: "#64748b", fontSize: 15 },
+  agendaCard: { backgroundColor: "#ffffff", borderColor: "#e2e8f0", borderRadius: 20, borderWidth: 1, minHeight: 310, padding: 16 }, agendaHeading: { alignItems: "center", flexDirection: "row", justifyContent: "space-between", marginBottom: 6 }, viewSchedule: { color: "#2563eb", fontSize: 13, fontWeight: "700" }, agendaList: { maxHeight: 248 }, agendaListContent: { gap: 2, paddingBottom: 4 }, agendaItem: { alignItems: "center", borderBottomColor: "#f1f5f9", borderBottomWidth: 1, flexDirection: "row", gap: 12, minHeight: 56, paddingVertical: 8 }, agendaTime: { color: "#64748b", fontSize: 13, width: 76 }, agendaTitle: { color: "#0f172a", flex: 1, fontSize: 16, fontWeight: "600" }, checkButton: { alignItems: "center", borderColor: "#94a3b8", borderRadius: 14, borderWidth: 2, height: 28, justifyContent: "center", width: 28 }, checkButtonText: { color: "#2563eb", fontSize: 16, fontWeight: "800" }, agendaEmpty: { color: "#64748b", paddingTop: 22, textAlign: "center" },
+  monthCard: { backgroundColor: "#ffffff", borderColor: "#e2e8f0", borderRadius: 20, borderWidth: 1, gap: 10, padding: 16 }, monthlyDashboardRow: { backgroundColor: "#f8fafc", borderRadius: 12, gap: 4, padding: 12 },
+  scheduleTopRow: { alignItems: "flex-end", minHeight: 40 }, addButton: { backgroundColor: "#2563eb", borderRadius: 20, paddingHorizontal: 16, paddingVertical: 10 }, addButtonText: { color: "#ffffff", fontSize: 14, fontWeight: "800" }, monthHeading: { alignItems: "center", flexDirection: "row", justifyContent: "space-between", marginTop: 10 }, monthTitle: { color: "#0f172a", fontSize: 20, fontWeight: "700" }, monthArrow: { color: "#1e3a8a", fontSize: 30, paddingHorizontal: 10 }, weekStrip: { backgroundColor: "#ffffff", borderColor: "#e2e8f0", borderRadius: 20, borderWidth: 1, flexDirection: "row", justifyContent: "space-between", paddingHorizontal: 7, paddingVertical: 12 }, weekDay: { alignItems: "center", gap: 6, minWidth: 38 }, weekdayName: { color: "#64748b", fontSize: 11, fontWeight: "700" }, weekdayNumber: { alignItems: "center", borderRadius: 16, height: 32, justifyContent: "center", width: 32 }, weekdayNumberSelected: { backgroundColor: "#2563eb" }, weekdayNumberText: { color: "#0f172a", fontWeight: "700" }, weekdayNumberTextSelected: { color: "#ffffff" }, selectedDateRow: { alignItems: "center", flexDirection: "row", justifyContent: "space-between", marginTop: 8 }, selectedDate: { color: "#0f172a", fontSize: 16, fontWeight: "700" }, scheduleItem: { flexDirection: "row", gap: 12 }, scheduleTime: { color: "#64748b", fontSize: 13, paddingTop: 16, textAlign: "right", width: 64 }, scheduleCard: { backgroundColor: "#ffffff", borderColor: "#dbeafe", borderRadius: 16, borderWidth: 1, flex: 1, marginBottom: 8, padding: 14 }, scheduleStatus: { color: "#2563eb", fontSize: 10, fontWeight: "800", letterSpacing: .6 }, scheduleTitle: { color: "#0f172a", fontSize: 16, fontWeight: "700", marginTop: 4 }, scheduleExpanded: { borderTopColor: "#e2e8f0", borderTopWidth: 1, gap: 12, marginTop: 12, paddingTop: 12 }, detailActions: { flexDirection: "row", gap: 8 }, outlineAction: { borderColor: "#94a3b8", borderRadius: 16, borderWidth: 1, paddingHorizontal: 13, paddingVertical: 8 }, outlineActionText: { color: "#334155", fontSize: 13, fontWeight: "700" }, destructiveAction: { backgroundColor: "#fef2f2", borderRadius: 16, paddingHorizontal: 13, paddingVertical: 8 }, destructiveActionText: { color: "#dc2626", fontSize: 13, fontWeight: "700" },
+  pageActionRow: { alignItems: "center", flexDirection: "row", justifyContent: "space-between" }, recurringCard: { backgroundColor: "#ffffff", borderColor: "#e2e8f0", borderRadius: 20, borderWidth: 1, gap: 12, padding: 16 }, pausedCard: { opacity: .68 }, recurringCardHeader: { flexDirection: "row", justifyContent: "space-between" }, recurringTitle: { color: "#0f172a", fontSize: 17, fontWeight: "700" }, moreButton: { paddingHorizontal: 5 }, moreButtonText: { color: "#64748b", fontSize: 16, fontWeight: "800" }, recurringAmount: { color: "#1d4ed8", fontSize: 16, fontWeight: "800" }, recurringStatus: { color: "#0891b2", fontWeight: "800" },
+  modalBackdrop: { alignItems: "center", backgroundColor: "rgba(15, 23, 42, 0.36)", flex: 1, justifyContent: "center", padding: 20 }, activityModal: { backgroundColor: "#ffffff", borderRadius: 28, gap: 12, maxWidth: 520, padding: 20, width: "100%" }, modalTitle: { color: "#0f172a", fontSize: 22, fontWeight: "700" }, modalInput: { backgroundColor: "#f8fafc", borderColor: "#cbd5e1", borderRadius: 12, borderWidth: 1, fontSize: 15, minHeight: 48, paddingHorizontal: 12, paddingVertical: 10 }, modalRow: { flexDirection: "row", gap: 8 }, modalInputHalf: { flex: 1 }, modalFieldLabel: { color: "#334155", fontSize: 14, fontWeight: "700" }, repeatChoices: { flexDirection: "row", flexWrap: "wrap", gap: 8 }, repeatChoice: { backgroundColor: "#f1f5f9", borderRadius: 18, paddingHorizontal: 12, paddingVertical: 9 }, repeatChoiceSelected: { backgroundColor: "#dbeafe" }, repeatChoiceText: { color: "#334155", fontSize: 12, fontWeight: "700" }, repeatChoiceTextSelected: { color: "#1d4ed8" }, modalError: { color: "#dc2626", fontSize: 13 }, modalActions: { flexDirection: "row", gap: 10, justifyContent: "flex-end", marginTop: 4 }, modalCancel: { borderRadius: 18, paddingHorizontal: 15, paddingVertical: 10 }, modalSave: { backgroundColor: "#2563eb", borderRadius: 18, paddingHorizontal: 18, paddingVertical: 10 },
 });
