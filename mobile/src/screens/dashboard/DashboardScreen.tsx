@@ -14,7 +14,8 @@ type DashboardScreenProps = {
 
 /** The dashboard is a read model: it only surfaces real data returned by APIs. */
 export function DashboardScreen({ dashboard, finance, error, completingId, onComplete, onViewSchedule }: DashboardScreenProps) {
-  return <View style={styles.content}>
+  // The dashboard owns its page scroll; the agenda keeps its fixed-height inner list.
+  return <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
     <View style={styles.greeting}><Text style={styles.greetingTitle}>{greetingForNow()}</Text><Text style={styles.greetingDate}>{new Date().toLocaleDateString("en-MY", { weekday: "long", day: "numeric", month: "long" })}</Text></View>
     {error && <Text style={styles.error}>{error}</Text>}
     <View style={styles.agendaCard}>
@@ -25,7 +26,7 @@ export function DashboardScreen({ dashboard, finance, error, completingId, onCom
     </View>
     {dashboard.savingsGoals.map((goal) => <View key={goal.id} style={styles.goalCard}><View style={styles.goalHeader}><Text style={styles.goalTitle}>{goal.title}</Text><Text style={styles.goalPercent}>{goal.progressPercent}%</Text></View><Text style={styles.muted}>{goal.currency} {goal.savedAmount.toLocaleString()} saved of {goal.currency} {goal.targetAmount.toLocaleString()}</Text><View style={styles.track}><View style={[styles.fill, { width: `${goal.progressPercent}%` }]} /></View><Text style={styles.muted}>{goal.estimatedCompletionDate ? `Estimated ${new Date(goal.estimatedCompletionDate).toLocaleDateString("en-MY", { month: "short", year: "numeric" })}` : `${goal.remainingAmount.toLocaleString()} remaining`}</Text></View>)}
     {finance?.month.totalsByCurrency.map((total) => <View key={total.currency} style={styles.monthCard}><Text style={styles.sectionTitle}>This month</Text><View style={styles.monthlyRow}><Text style={styles.goalTitle}>{total.currency}</Text><Text style={styles.income}>Income {total.currency} {total.income.toLocaleString()}</Text><Text style={styles.expense}>Spent {total.currency} {total.expenses.toLocaleString()}</Text><Text style={styles.net}>Net {total.currency} {total.net.toLocaleString()}</Text></View></View>)}
-  </View>;
+  </ScrollView>;
 }
 
 function AgendaItem({ reminder, completing, onComplete }: { reminder: DashboardReminder; completing: boolean; onComplete: (reminder: DashboardReminder) => void }) {
