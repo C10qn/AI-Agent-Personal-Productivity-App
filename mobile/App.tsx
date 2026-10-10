@@ -12,7 +12,6 @@ import {
   Text,
   TextInput,
   View,
-  useWindowDimensions,
 } from "react-native";
 import type { Session } from "@supabase/supabase-js";
 
@@ -47,6 +46,11 @@ import {
 } from "./src/lib/agentApi";
 import { supabase } from "./src/lib/supabase";
 import { AuthScreen } from "./src/screens/AuthScreen";
+import { AppShell } from "./src/components/layout/AppShell";
+import { DashboardScreen } from "./src/screens/dashboard/DashboardScreen";
+import { ScheduleScreen } from "./src/screens/schedule/ScheduleScreen";
+import { RecurringScreen } from "./src/screens/recurring/RecurringScreen";
+import type { AppScreen } from "./src/models/navigation";
 
 const emptyDraft: AgentDraft = {
   title: null,
@@ -92,7 +96,7 @@ const emptyFinancialTransactionDraft: FinancialTransactionDraft = {
 };
 
 type Message = { id: string; role: "user" | "agent"; text: string; sources?: WebSource[] };
-type Screen = "agent" | "dashboard" | "finance" | "recurring" | "schedule";
+type Screen = AppScreen;
 
 const isAgentDemoMode = process.env.EXPO_PUBLIC_AGENT_DEMO_MODE === "true";
 
@@ -166,7 +170,6 @@ function repeatLabel(frequency: RecurringPlan["frequency"]) {
 }
 
 export default function App() {
-  const { width } = useWindowDimensions();
   const [session, setSession] = useState<Session | null>(null);
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
@@ -536,51 +539,6 @@ export default function App() {
   const selectedDayItems = useMemo(() => [...dashboard.today, ...dashboard.upcoming]
     .filter((item) => sameLocalDay(new Date(item.effectiveFor), selectedScheduleDate))
     .sort((left, right) => left.effectiveFor.localeCompare(right.effectiveFor)), [dashboard, selectedScheduleDate]);
-  const weekDays = useMemo(() => Array.from({ length: 7 }, (_, index) => {
-    const date = startOfWeek(selectedScheduleDate);
-    date.setDate(date.getDate() + index);
-    return date;
-  }), [selectedScheduleDate]);
-  const isWide = width >= 768;
-  const activeRecurringPlans = recurringPlans.filter((plan) => plan.status === "active");
-  const pausedRecurringPlans = recurringPlans.filter((plan) => plan.status === "paused");
-
-  function renderAgendaItem(reminder: DashboardReminder) {
-    const actionId = `${reminder.source}-${reminder.id}`;
-    const isUpdating = dashboardActionId === actionId;
-    return <View key={actionId} style={styles.agendaItem}>
-      <Text style={styles.agendaTime}>{formatTime(reminder.effectiveFor)}</Text>
-      <Text numberOfLines={1} style={styles.agendaTitle}>{reminder.title}</Text>
-      <Pressable accessibilityLabel={`Complete ${reminder.title}`} disabled={isUpdating} onPress={() => completeReminder(reminder)} style={styles.checkButton}>
-        <Text style={styles.checkButtonText}>{isUpdating ? "…" : "✓"}</Text>
-      </Pressable>
-    </View>;
-  }
-
-  function renderScheduleItem(reminder: DashboardReminder) {
-    const id = `${reminder.source}-${reminder.id}`;
-    const isExpanded = expandedScheduleId === id;
-    return <Pressable key={id} onPress={() => setExpandedScheduleId(isExpanded ? null : id)} style={styles.scheduleItem}>
-      <Text style={styles.scheduleTime}>{formatTime(reminder.effectiveFor)}</Text>
-      <View style={styles.scheduleCard}>
-        <Text style={styles.scheduleStatus}>{reminder.status.toUpperCase()}</Text>
-        <Text style={styles.scheduleTitle}>{reminder.title}</Text>
-        {isExpanded && <View style={styles.scheduleExpanded}>
-          <Text style={styles.reminderDetail}>{formatReminderDetails(reminder)}</Text>
-          <View style={styles.detailActions}><Pressable style={styles.outlineAction}><Text style={styles.outlineActionText}>Edit</Text></Pressable><Pressable style={styles.destructiveAction}><Text style={styles.destructiveActionText}>Delete</Text></Pressable></View>
-        </View>}
-      </View>
-    </Pressable>;
-  }
-
-  function renderRecurringCard(plan: RecurringPlan) {
-    const isPaused = plan.status === "paused";
-    return <Pressable key={plan.id} style={[styles.recurringCard, isPaused && styles.pausedCard]}>
-      <View style={styles.recurringCardHeader}><View><Text style={styles.recurringTitle}>{plan.title}</Text><Text style={styles.reminderDetail}>{repeatLabel(plan.frequency)} · Starts {formatDraftDate(plan.starts_at)}</Text></View><Pressable accessibilityLabel={`Manage ${plan.title}`} hitSlop={8} style={styles.moreButton}><Text style={styles.moreButtonText}>•••</Text></Pressable></View>
-      {plan.amount && plan.currency ? <Text style={styles.recurringAmount}>{formatMoney(plan.amount, plan.currency)}</Text> : <Text style={styles.recurringStatus}>{isPaused ? "Paused" : "Active"}</Text>}
-    </Pressable>;
-  }
-
   if (!session) {
     return <AuthScreen />;
   }
@@ -588,38 +546,9 @@ export default function App() {
   return (
     <SafeAreaView style={styles.page}>
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.flex}>
-        <View style={styles.topAppBar}>
-          <Text style={styles.topAppBarTitle}>{screen === "dashboard" ? "Dashboard" : screen === "recurring" ? "Recurring" : screen === "schedule" ? "Schedule" : screen === "finance" ? "Finance" : "Agent"}</Text>
-          <Pressable accessibilityLabel="Account and settings" onPress={() => supabase.auth.signOut()} style={styles.accountButton}><Text style={styles.accountIcon}>◯</Text></Pressable>
-        </View>
-        <View style={styles.appShell}>
-          {isWide && <View style={styles.navigationRail}>
-            {([ ["dashboard", "⌂", "Dashboard"], ["recurring", "☑", "Recurring"], ["agent", "⌕", "Agent"], ["schedule", "▣", "Schedule"], ["finance", "$", "Finance"] ] as const).map(([target, icon, label]) => <Pressable key={target} onPress={() => setScreen(target)} style={[styles.railDestination, screen === target && styles.railDestinationActive]}><Text style={styles.navIcon}>{icon}</Text><Text style={[styles.railLabel, screen === target && styles.railLabelActive]}>{label}</Text></Pressable>)}
-          </View>}
-        <ScrollView contentContainerStyle={[styles.messages, isWide && styles.wideMessages]}>
-          {screen === "dashboard" ? (<>
-            <View style={styles.greeting}><Text style={styles.greetingTitle}>{greetingForNow()}</Text><Text style={styles.greetingDate}>{new Date().toLocaleDateString("en-MY", { weekday: "long", day: "numeric", month: "long" })}</Text></View>
-            {dashboardError && <Text style={styles.errorText}>{dashboardError}</Text>}
-            <View style={styles.agendaCard}>
-              <View style={styles.agendaHeading}><Text style={styles.sectionTitle}>Today’s agenda</Text><Pressable onPress={() => setScreen("schedule")}><Text style={styles.viewSchedule}>View full schedule</Text></Pressable></View>
-              <ScrollView nestedScrollEnabled style={styles.agendaList} contentContainerStyle={styles.agendaListContent}>
-                {!dashboardError && dashboard.today.length === 0 ? <Text style={styles.agendaEmpty}>Nothing planned for today</Text> : dashboard.today.map(renderAgendaItem)}
-              </ScrollView>
-            </View>
-            {dashboard.savingsGoals.map(renderSavingsGoalCard)}
-            {finance?.month.totalsByCurrency.length ? <View style={styles.monthCard}><Text style={styles.sectionTitle}>This month</Text>{finance.month.totalsByCurrency.map((total) => <View key={total.currency} style={styles.monthlyDashboardRow}><Text style={styles.reminderTitle}>{total.currency}</Text><Text style={styles.incomeText}>Income {formatMoney(total.income, total.currency)}</Text><Text style={styles.expenseText}>Spent {formatMoney(total.expenses, total.currency)}</Text><Text style={styles.netText}>Net {formatMoney(total.net, total.currency)}</Text></View>)}</View> : null}
-          </>) : screen === "schedule" ? (<>
-            <View style={styles.scheduleTopRow}><Pressable onPress={() => openActivityEditor()} style={styles.addButton}><Text style={styles.addButtonText}>+ Add</Text></Pressable></View>
-            <View style={styles.monthHeading}><Pressable onPress={() => { const next = new Date(selectedScheduleDate); next.setDate(next.getDate() - 7); setSelectedScheduleDate(next); }}><Text style={styles.monthArrow}>‹</Text></Pressable><Text style={styles.monthTitle}>{selectedScheduleDate.toLocaleDateString("en-MY", { month: "long", year: "numeric" })}</Text><Pressable onPress={() => { const next = new Date(selectedScheduleDate); next.setDate(next.getDate() + 7); setSelectedScheduleDate(next); }}><Text style={styles.monthArrow}>›</Text></Pressable></View>
-            <View style={styles.weekStrip}>{weekDays.map((day) => <Pressable key={day.toISOString()} onPress={() => setSelectedScheduleDate(day)} style={styles.weekDay}><Text style={styles.weekdayName}>{day.toLocaleDateString("en-MY", { weekday: "short" })}</Text><View style={[styles.weekdayNumber, sameLocalDay(day, selectedScheduleDate) && styles.weekdayNumberSelected]}><Text style={[styles.weekdayNumberText, sameLocalDay(day, selectedScheduleDate) && styles.weekdayNumberTextSelected]}>{day.getDate()}</Text></View></Pressable>)}</View>
-            <View style={styles.selectedDateRow}><Text style={styles.selectedDate}>{selectedScheduleDate.toLocaleDateString("en-MY", { weekday: "long", day: "numeric", month: "long" })}</Text><Pressable onPress={() => setSelectedScheduleDate(new Date())}><Text style={styles.viewSchedule}>Today</Text></Pressable></View>
-            {dashboardError && <Text style={styles.errorText}>{dashboardError}</Text>}
-            {!dashboardError && selectedDayItems.length === 0 ? <Text style={styles.emptyCard}>Nothing planned for this day.</Text> : selectedDayItems.map(renderScheduleItem)}
-          </>) : screen === "recurring" ? (<>
-            <View style={styles.pageActionRow}><Text style={styles.sectionTitle}>Recurring plans</Text><Pressable onPress={() => openActivityEditor("weekly")} style={styles.addButton}><Text style={styles.addButtonText}>+ Add</Text></Pressable></View>
-            {recurringError && <Text style={styles.errorText}>{recurringError}</Text>}
-            {activeRecurringPlans.length === 0 && pausedRecurringPlans.length === 0 && !recurringError ? <Text style={styles.emptyCard}>No recurring activities yet.</Text> : <><Text style={styles.sectionTitle}>Active</Text>{activeRecurringPlans.map(renderRecurringCard)}{pausedRecurringPlans.length > 0 && <><Text style={styles.sectionTitle}>Paused</Text>{pausedRecurringPlans.map(renderRecurringCard)}</>}</>}
-          </>) : screen === "finance" ? (<>
+        <AppShell screen={screen} onAccountPress={() => supabase.auth.signOut()} onNavigate={setScreen}>
+        <ScrollView contentContainerStyle={styles.messages}>
+          {screen === "dashboard" ? <DashboardScreen dashboard={dashboard} finance={finance} error={dashboardError} completingId={dashboardActionId} onComplete={completeReminder} onViewSchedule={() => setScreen("schedule")} /> : screen === "schedule" ? <ScheduleScreen selectedDate={selectedScheduleDate} items={selectedDayItems} error={dashboardError} expandedId={expandedScheduleId} onSelectDate={setSelectedScheduleDate} onToggleItem={(id) => setExpandedScheduleId((current) => current === id ? null : id)} onCreate={() => openActivityEditor()} /> : screen === "recurring" ? <RecurringScreen plans={recurringPlans} error={recurringError} onCreate={() => openActivityEditor("weekly")} /> : screen === "finance" ? (<>
             {financeError && <Text style={styles.errorText}>{financeError}</Text>}
             {financeLoading && !finance && <View style={styles.thinkingRow}><ActivityIndicator color="#4355c5" /><Text style={styles.thinkingText}>Loading finances…</Text></View>}
             <Text style={styles.sectionTitle}>Available money</Text>
@@ -694,10 +623,7 @@ export default function App() {
             {loading ? <ActivityIndicator color="#ffffff" /> : <Text style={styles.primaryButtonText}>Send</Text>}
           </Pressable>
         </View>}
-        </View>
-        {!isWide && <View style={styles.bottomNavigation}>
-          {([ ["dashboard", "⌂", "Dashboard"], ["recurring", "☑", "Recurring"], ["agent", "⌕", "Agent"], ["schedule", "▣", "Schedule"], ["finance", "$", "Finance"] ] as const).map(([target, icon, label]) => <Pressable key={target} onPress={() => setScreen(target)} style={styles.bottomDestination}><View style={[styles.bottomIndicator, screen === target && styles.bottomIndicatorActive]}><Text style={styles.navIcon}>{icon}</Text></View><Text style={[styles.bottomLabel, screen === target && styles.bottomLabelActive]}>{label}</Text></Pressable>)}
-        </View>}
+        </AppShell>
         <Modal animationType="fade" transparent visible={activityModalVisible} onRequestClose={() => setActivityModalVisible(false)}>
           <View style={styles.modalBackdrop}><View style={styles.activityModal}>
             <Text style={styles.modalTitle}>Create activity</Text>
