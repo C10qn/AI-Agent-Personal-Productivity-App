@@ -181,7 +181,8 @@ async function request(path: string, accessToken: string, body: object, method =
       signal: controller.signal,
     });
 
-    const payload = (await response.json()) as Record<string, unknown>;
+    const responseText = await response.text();
+    const payload = (responseText ? JSON.parse(responseText) : {}) as Record<string, unknown>;
     if (!response.ok) {
       throw new Error(typeof payload.message === "string" ? payload.message : "Request failed.");
     }
@@ -247,6 +248,11 @@ export async function loadFinancialTransactions(accessToken: string) {
   return payload.transactions ?? [];
 }
 
+export async function loadSavingsGoals(accessToken: string) {
+  const payload = await readRequest<{ goals?: SavingsGoal[] }>("/api/v1/savings-goals", accessToken);
+  return payload.goals ?? [];
+}
+
 export async function saveFinancialProfile(accessToken: string, availableBalance: number, currency = "MYR") {
   return request("/api/v1/finance/profile", accessToken, { availableBalance, currency }, "PUT");
 }
@@ -268,8 +274,43 @@ export async function createFinancialTransaction(accessToken: string, input: {
   currency?: string;
   category?: string;
   occurredAt: string;
+  notes?: string;
 }) {
   return request("/api/v1/financial-transactions", accessToken, input);
+}
+
+export async function updateFinancialTransaction(accessToken: string, transactionId: string, input: Partial<{
+  transactionType: "income" | "expense";
+  title: string;
+  amount: number;
+  currency: string;
+  category: string | null;
+  occurredAt: string;
+  notes: string | null;
+}>) {
+  return request(`/api/v1/financial-transactions/${transactionId}`, accessToken, input, "PATCH");
+}
+
+export async function deleteFinancialTransaction(accessToken: string, transactionId: string) {
+  return request(`/api/v1/financial-transactions/${transactionId}`, accessToken, {}, "DELETE");
+}
+
+export async function updateSavingsGoal(accessToken: string, goalId: string, input: Partial<{
+  title: string;
+  targetAmount: number;
+  savedAmount: number;
+  currency: string;
+  monthlyContribution: number | null;
+  targetDate: string | null;
+  description: string | null;
+  referenceUrl: string | null;
+  status: "active" | "completed" | "archived";
+}>) {
+  return request(`/api/v1/savings-goals/${goalId}`, accessToken, input, "PATCH");
+}
+
+export async function deleteSavingsGoal(accessToken: string, goalId: string) {
+  return request(`/api/v1/savings-goals/${goalId}`, accessToken, {}, "DELETE");
 }
 
 export async function askAgent(accessToken: string, message: string, draft: AgentDraft, oneTimeDraft: OneTimeItemDraft, savingsGoalDraft: SavingsGoalDraft, financialTransactionDraft: FinancialTransactionDraft) {

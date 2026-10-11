@@ -10,7 +10,6 @@ import {
   askAgent,
   completeDashboardReminder,
   createFinancialTransaction,
-  createSavingsGoal,
   deferDashboardReminder,
   confirmOccurrenceDeferral,
   confirmOneTimeItem,
@@ -21,7 +20,6 @@ import {
   loadFinanceSummary,
   loadFinancialTransactions,
   loadRecurringPlans,
-  saveFinancialProfile,
   type AgentDraft,
   type AgentResponse,
   type DashboardData,
@@ -129,13 +127,6 @@ export default function App() {
   const [transactions, setTransactions] = useState<FinancialTransaction[]>([]);
   const [financeError, setFinanceError] = useState<string | null>(null);
   const [financeLoading, setFinanceLoading] = useState(false);
-  const [balanceInput, setBalanceInput] = useState("");
-  const [goalTitle, setGoalTitle] = useState("");
-  const [goalTarget, setGoalTarget] = useState("");
-  const [goalMonthly, setGoalMonthly] = useState("");
-  const [transactionTitle, setTransactionTitle] = useState("");
-  const [transactionAmount, setTransactionAmount] = useState("");
-  const [transactionType, setTransactionType] = useState<"expense" | "income">("expense");
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
@@ -208,75 +199,9 @@ export default function App() {
       ]);
       setFinance(summary);
       setTransactions(loadedTransactions);
-      setBalanceInput(summary.profile ? String(summary.profile.availableBalance) : "");
     } catch (error) {
       setFinanceError(error instanceof Error ? error.message : "Finance could not be loaded.");
     } finally {
-      setFinanceLoading(false);
-    }
-  }
-
-  async function updateBalance() {
-    if (!session) return;
-    const balance = Number(balanceInput);
-    if (!Number.isFinite(balance)) {
-      setFinanceError("Enter a valid balance.");
-      return;
-    }
-    setFinanceLoading(true);
-    setFinanceError(null);
-    try {
-      await saveFinancialProfile(session.access_token, balance);
-      await refreshFinance();
-    } catch (error) {
-      setFinanceError(error instanceof Error ? error.message : "Your balance could not be saved.");
-      setFinanceLoading(false);
-    }
-  }
-
-  async function addSavingsGoal() {
-    if (!session) return;
-    const targetAmount = Number(goalTarget);
-    const monthlyContribution = goalMonthly.trim() ? Number(goalMonthly) : null;
-    if (!goalTitle.trim() || !Number.isFinite(targetAmount) || targetAmount <= 0 || (monthlyContribution !== null && (!Number.isFinite(monthlyContribution) || monthlyContribution <= 0))) {
-      setFinanceError("Add a goal name, a positive target, and an optional positive monthly amount.");
-      return;
-    }
-    setFinanceLoading(true);
-    setFinanceError(null);
-    try {
-      await createSavingsGoal(session.access_token, { title: goalTitle.trim(), targetAmount, monthlyContribution });
-      setGoalTitle("");
-      setGoalTarget("");
-      setGoalMonthly("");
-      await refreshFinance();
-    } catch (error) {
-      setFinanceError(error instanceof Error ? error.message : "The savings goal could not be saved.");
-      setFinanceLoading(false);
-    }
-  }
-
-  async function addTransaction() {
-    if (!session) return;
-    const amount = Number(transactionAmount);
-    if (!transactionTitle.trim() || !Number.isFinite(amount) || amount <= 0) {
-      setFinanceError("Add a transaction name and a positive amount.");
-      return;
-    }
-    setFinanceLoading(true);
-    setFinanceError(null);
-    try {
-      await createFinancialTransaction(session.access_token, {
-        transactionType,
-        title: transactionTitle.trim(),
-        amount,
-        occurredAt: new Date().toISOString(),
-      });
-      setTransactionTitle("");
-      setTransactionAmount("");
-      await refreshFinance();
-    } catch (error) {
-      setFinanceError(error instanceof Error ? error.message : "The transaction could not be saved.");
       setFinanceLoading(false);
     }
   }
@@ -427,7 +352,7 @@ export default function App() {
           {screen === "dashboard" && <DashboardScreen dashboard={dashboard} finance={finance} error={dashboardError} completingId={dashboardActionId} onComplete={completeReminder} onViewSchedule={() => setScreen("schedule")} />}
           {screen === "schedule" && <ScheduleScreen selectedDate={selectedScheduleDate} items={selectedDayItems} error={dashboardError} expandedId={expandedScheduleId} onSelectDate={setSelectedScheduleDate} onToggleItem={(id) => setExpandedScheduleId((current) => current === id ? null : id)} onCreate={() => openActivityEditor()} />}
           {screen === "recurring" && <RecurringScreen plans={recurringPlans} error={recurringError} onCreate={() => openActivityEditor("weekly")} />}
-          {screen === "finance" && <FinanceScreen finance={finance} transactions={transactions} loading={financeLoading} error={financeError} balance={balanceInput} goalTitle={goalTitle} goalTarget={goalTarget} goalMonthly={goalMonthly} transactionTitle={transactionTitle} transactionAmount={transactionAmount} transactionType={transactionType} onBalanceChange={setBalanceInput} onGoalTitleChange={setGoalTitle} onGoalTargetChange={setGoalTarget} onGoalMonthlyChange={setGoalMonthly} onTransactionTitleChange={setTransactionTitle} onTransactionAmountChange={setTransactionAmount} onTransactionTypeChange={setTransactionType} onSaveBalance={updateBalance} onAddGoal={addSavingsGoal} onAddTransaction={addTransaction} />}
+          {screen === "finance" && <FinanceScreen accessToken={session.access_token} finance={finance} transactions={transactions} loading={financeLoading} error={financeError} onRefresh={refreshFinance} />}
           {screen === "agent" && <AgentScreen messages={messages} message={message} loading={loading} error={errorMessage} response={agentResponse} onMessageChange={setMessage} onSend={sendToAgent} />}
         </AppShell>
         <ActivityEditorModal visible={activityModalVisible} title={activityTitle} date={activityDate} time={activityTime} notes={activityNotes} repeat={activityRepeat} saving={activitySaving} error={activityFormError} onClose={() => setActivityModalVisible(false)} onTitleChange={setActivityTitle} onDateChange={setActivityDate} onTimeChange={setActivityTime} onNotesChange={setActivityNotes} onRepeatChange={setActivityRepeat} onSave={saveManualActivity} />
