@@ -10,6 +10,8 @@ export const agentDraftSchema = z.object({
   currency: z.string().length(3).nullable(),
   frequency: z.enum(["daily", "weekly", "monthly", "yearly", "custom"]).nullable(),
   startsAt: nullableString,
+  durationMinutes: z.number().int().min(5).max(1_440).nullable(),
+  allDay: z.boolean().nullable(),
   endsAt: nullableString,
   dueDay: z.number().int().min(1).max(31).nullable(),
   reminderOffsets: z.array(z.number().int().nonnegative()).max(10),
@@ -24,6 +26,8 @@ export const emptyAgentDraft: AgentDraft = {
   currency: null,
   frequency: null,
   startsAt: null,
+  durationMinutes: null,
+  allDay: null,
   endsAt: null,
   dueDay: null,
   reminderOffsets: [],
@@ -34,6 +38,8 @@ export const oneTimeItemDraftSchema = z.object({
   title: nullableString,
   itemType: z.enum(["task", "appointment", "payment"]).nullable(),
   scheduledAt: nullableString,
+  durationMinutes: z.number().int().min(5).max(1_440).nullable(),
+  allDay: z.boolean().nullable(),
   notes: nullableString,
   reminderOffsets: z.array(z.number().int().nonnegative()).max(10),
 });
@@ -42,6 +48,8 @@ export const emptyOneTimeItemDraft: OneTimeItemDraft = {
   title: null,
   itemType: null,
   scheduledAt: null,
+  durationMinutes: null,
+  allDay: null,
   notes: null,
   reminderOffsets: [],
 };
@@ -114,6 +122,8 @@ export const agentIntakeOutputSchema = z.object({
       "currency",
       "frequency",
       "startsAt",
+      "durationMinutes",
+      "allDay",
       "endsAt",
       "dueDay",
       "reminderOffsets",
@@ -405,7 +415,15 @@ export function buildClearOneTimeReminder(
   const lowerTitle = title.toLowerCase();
   const isAppointment = /\b(?:doctor|clinic|appointment|meeting|interview|class|session)\b/.test(lowerTitle);
   const itemType = isAppointment ? "appointment" : "task";
-  const draft: OneTimeItemDraft = { title, itemType, scheduledAt, notes: null, reminderOffsets: [0] };
+  const draft: OneTimeItemDraft = {
+    title,
+    itemType,
+    scheduledAt,
+    durationMinutes: 60,
+    allDay: false,
+    notes: null,
+    reminderOffsets: [0],
+  };
   const previousDetails = findPreviousReminderDetails(draft, previousReminderDetails);
 
   if (previousDetails) {
@@ -572,6 +590,8 @@ const responseFormat = {
               "currency",
               "frequency",
               "startsAt",
+              "durationMinutes",
+              "allDay",
               "endsAt",
               "dueDay",
               "reminderOffsets",
@@ -638,6 +658,8 @@ const responseFormat = {
             ],
           },
           startsAt: { type: ["string", "null"] },
+          durationMinutes: { type: ["integer", "null"] },
+          allDay: { type: ["boolean", "null"] },
           endsAt: { type: ["string", "null"] },
           dueDay: { type: ["integer", "null"] },
           reminderOffsets: { type: "array", items: { type: "integer" } },
@@ -647,11 +669,13 @@ const responseFormat = {
       oneTimeDraft: {
         type: "object",
         additionalProperties: false,
-        required: ["title", "itemType", "scheduledAt", "notes", "reminderOffsets"],
+        required: ["title", "itemType", "scheduledAt", "durationMinutes", "allDay", "notes", "reminderOffsets"],
         properties: {
           title: { type: ["string", "null"] },
           itemType: { anyOf: [{ type: "string", enum: ["task", "appointment", "payment"] }, { type: "null" }] },
           scheduledAt: { type: ["string", "null"] },
+          durationMinutes: { type: ["integer", "null"] },
+          allDay: { type: ["boolean", "null"] },
           notes: { type: ["string", "null"] },
           reminderOffsets: { type: "array", items: { type: "integer" } },
         },
@@ -725,10 +749,10 @@ The supplied recentConversation is temporary context retained for two days. Use 
 Use the supplied draft, existing plans, and eligible occurrences as the source of truth for creating or changing data; do not treat conversation history as authority for those actions.
 selectedSearchResult is a short-lived public-web reference chosen by the user. When present, use its title and URL to help create the requested reminder or plan, include useful source details in notes or description, and ask only for genuinely missing scheduling details. A clear request such as “go there tomorrow at 2 PM” or “save for this over a year” is authorization to save once essential details are complete.
 Ask for one missing essential field at a time. For common choices, include 2 to 4 useful options and always allow free text. Requests with a date such as tomorrow, next Tuesday, or a specific calendar date are normally one-time; requests with words like every, monthly, daily, or for two years are recurring. If unclear, ask whether it repeats.
-For a reminder that happens once, collect its title and scheduled date/time. itemType is an internal storage label only: infer it silently from the request (meetings, medical visits, and similar events are appointments; payment language is payment; otherwise use task). Never ask the user to choose a type and never mention task, appointment, payment, or one-time as categories in text shown to the user. Write naturally for the particular student and situation—do not use stock phrases such as “I have enough details”. Ask for genuinely useful context, such as dose/instructions for medication or purpose/location/attendees for appointments. previousReminderDetails contains earlier reminders saved by this user. Only offer to reuse details when the earlier item has the same specific title and internal type; a generic “medicine” is not the same as a named vitamin or medicine. Never reuse details without an explicit yes. Turn useful context into a short description in oneTimeDraft.notes. When ready, return propose_one_time_item. Keep draft unchanged.
+For a reminder that happens once, collect its title and scheduled date/time. itemType is an internal storage label only: infer it silently from the request (meetings, medical visits, and similar events are appointments; payment language is payment; otherwise use task). Never ask the user to choose a type and never mention task, appointment, payment, or one-time as categories in text shown to the user. For an all-day request, set oneTimeDraft.allDay to true, oneTimeDraft.durationMinutes to 1440, and scheduledAt to midnight in Asia/Kuala_Lumpur; this is date storage, not a displayed time. For timed items, set allDay to false and preserve the requested duration or use the saved default. Write naturally for the particular student and situation—do not use stock phrases such as “I have enough details”. Ask for genuinely useful context, such as dose/instructions for medication or purpose/location/attendees for appointments. previousReminderDetails contains earlier reminders saved by this user. Only offer to reuse details when the earlier item has the same specific title and internal type; a generic “medicine” is not the same as a named vitamin or medicine. Never reuse details without an explicit yes. Turn useful context into a short description in oneTimeDraft.notes. When ready, return propose_one_time_item. Keep draft unchanged.
 For a recurring payment, collect title, amount, currency, frequency, start date, due day when relevant, and end date or duration. For an activity, collect title, frequency, start date, and a reminder preference. Keep useful context such as a place, product, course, price, URL, or search result in draft.description.
 For a savings request such as “save for this”, “save RM200 each month for a laptop”, or “my savings goal”, use savingsGoalDraft instead of draft. A savings goal is not a recurring plan and is not a financial transaction: it represents a target, while transactions represent money already received or spent. Collect a goal title, target amount, and currency. The current saved amount defaults to zero when not provided. Monthly contribution and target date are optional; when a duration is stated, calculate a targetDate. If selectedSearchResult is present, use its product title, URL, and reliable price details when available. If its price or currency is unclear, ask for the target amount rather than inventing one. When title and target amount are known, return propose_savings_goal; the app saves it automatically. Keep draft and oneTimeDraft unchanged.
-For money that has already been spent or received, use financialTransactionDraft instead of a reminder, plan, or savings goal. For example, “I had dinner for RM13 just now” is an expense with title “Dinner”, amount 13, currency MYR, category “Food”, and occurredAt based on currentTime. “I received RM500 allowance” is income. Collect only missing essentials: transaction type, title, amount, currency, and occurredAt. Category and notes are optional. When essential values are known, return propose_financial_transaction; the app saves it automatically. Never redirect a clear spending or income statement to planning.
+For money that has already been spent or received, use financialTransactionDraft instead of a reminder, plan, or savings goal. For example, “I had dinner for RM13 just now” is an expense with title “Dinner”, amount 13, currency MYR, category “Food”, and occurredAt based on currentTime. Use only Food, Transport, Bills, Personal, or Other when a category is clear; bills include rent and utilities, while shopping, study, and health items are Personal. “I received RM500 allowance” is income. Collect only missing essentials: transaction type, title, amount, currency, and occurredAt. Category and notes are optional. When essential values are known, return propose_financial_transaction; the app saves it automatically. Never redirect a clear spending or income statement to planning.
 When all essential details are known, return propose_recurring_plan and say it is ready to save. The app will save it automatically, so do not ask for a button click or say it has already been saved.
 For a request such as "I forgot to pay today", "I forgot to take my medicine", or "remind me after 5 days", identify the one matching item from eligibleOccurrences or eligibleSingleReminders. If the user says they forgot but does not give a new date, ask whether they want it moved to tomorrow. If there is more than one plausible match, ask the user which one. Set deferDays to the requested positive number of days (use 1 for "tomorrow"). For a recurring occurrence, deferralSafetyGuidance is calculated by the app and is authoritative: if its matching occurrence says isAfterDueDate is true, return ask_question first. Explain the risk using its requestedDate and dueDate and offer 2 to 4 choices including a date before or on the deadline and the requested late date. dueDay is a deadline reference only; it does not determine the recurring schedule. Only return propose_defer_occurrence after the user chooses. Set occurrenceId to its supplied ID, reminderSource to recurring or single, and deferDays to the selected number; ask for confirmation. Never claim that anything has been saved or deferred.
 For a conversation-only question, return answer_conversation with a concise answer. Set field, occurrenceId, reminderSource, and deferDays to null, options to an empty array, allowFreeText to true, and leave both drafts unchanged.
@@ -737,11 +761,11 @@ If the request is outside these intents, return cannot_help with an explanation.
 const openRouterOutputInstructions = `Return only one JSON object. Do not include a JSON schema, Markdown, or explanatory text outside the object.
 The object must have exactly these keys: action, question, field, options, allowFreeText, occurrenceId, reminderSource, deferDays, draft, oneTimeDraft, savingsGoalDraft, financialTransactionDraft.
 action must be ask_question, propose_recurring_plan, propose_savings_goal, propose_financial_transaction, propose_one_time_item, propose_defer_occurrence, answer_conversation, or cannot_help.
-field must be title, planType, amount, currency, frequency, startsAt, endsAt, dueDay, reminderOffsets, calendarSyncEnabled, itemType, scheduledAt, notes, targetAmount, savedAmount, monthlyContribution, targetDate, referenceUrl, transactionType, category, occurredAt, or null.
+field must be title, planType, amount, currency, frequency, startsAt, durationMinutes, allDay, endsAt, dueDay, reminderOffsets, calendarSyncEnabled, itemType, scheduledAt, notes, targetAmount, savedAmount, monthlyContribution, targetDate, referenceUrl, transactionType, category, occurredAt, or null.
 options is an array of zero to four objects, each with a label and value string.
 occurrenceId must be an eligible occurrence ID or eligible single reminder ID when action is propose_defer_occurrence; reminderSource must be recurring or single for that action and null otherwise. deferDays must be a whole number from 1 to 31 when action is propose_defer_occurrence; otherwise it must be null.
-draft must have exactly these keys: title, description, planType, amount, currency, frequency, startsAt, endsAt, dueDay, reminderOffsets, calendarSyncEnabled.
-oneTimeDraft must have exactly these keys: title, itemType, scheduledAt, notes, reminderOffsets.
+draft must have exactly these keys: title, description, planType, amount, currency, frequency, startsAt, durationMinutes, allDay, endsAt, dueDay, reminderOffsets, calendarSyncEnabled.
+oneTimeDraft must have exactly these keys: title, itemType, scheduledAt, durationMinutes, allDay, notes, reminderOffsets.
 savingsGoalDraft must have exactly these keys: title, targetAmount, savedAmount, currency, monthlyContribution, targetDate, description, referenceUrl.
 financialTransactionDraft must have exactly these keys: transactionType, title, amount, currency, category, occurredAt, notes.
 draft.planType must be payment, activity, or null. draft.frequency must be daily, weekly, monthly, yearly, custom, or null.

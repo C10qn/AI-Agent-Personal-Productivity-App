@@ -1,8 +1,13 @@
 import { Router } from "express";
 import { z } from "zod";
 
-import { buildUpcomingOccurrenceDates } from "../lib/planOccurrences.js";
 import { createSupabaseClient } from "../lib/supabase.js";
+import { createFinanceRepository } from "../modules/finance/financeRepository.js";
+import { createFinanceService } from "../modules/finance/financeService.js";
+import { createRecurringRepository } from "../modules/recurring/recurringRepository.js";
+import { createRecurringService } from "../modules/recurring/recurringService.js";
+import { createScheduleRepository } from "../modules/schedule/scheduleRepository.js";
+import { createScheduleService } from "../modules/schedule/scheduleService.js";
 import { storeShortLivedConversation } from "./agentMessages.js";
 import {
   type AuthenticatedRequest,
@@ -26,6 +31,8 @@ export const recurringPlanConfirmationSchema = z
       currency: z.string().trim().length(3).toUpperCase().nullable(),
       frequency: z.enum(["daily", "weekly", "monthly", "yearly", "custom"]),
       startsAt: agentDateTimeSchema,
+      durationMinutes: z.number().int().min(5).max(1_440).default(60),
+      allDay: z.boolean().default(false),
       endsAt: agentDateTimeSchema.nullable(),
       dueDay: z.number().int().min(1).max(31).nullable().default(null),
       reminderOffsets: z.array(z.number().int().nonnegative()).max(10).default([7, 1]),
@@ -64,6 +71,8 @@ export const oneTimeItemConfirmationSchema = z.object({
     title: z.string().trim().min(1).max(120),
     itemType: z.enum(["task", "appointment", "payment"]),
     scheduledAt: agentDateTimeSchema,
+    durationMinutes: z.number().int().min(5).max(1_440).default(60),
+    allDay: z.boolean().default(false),
     notes: z.string().trim().max(2_000).nullable().default(null),
     reminderOffsets: z.array(z.number().int().nonnegative()).max(10).default([0]),
   }),
@@ -92,34 +101,14 @@ agentConfirmationsRouter.post("/one-time-item", requireAuthenticatedUser, async 
 
   const authenticatedRequest = request as AuthenticatedRequest;
   const { draft } = parsed.data;
-  const { data, error } = await createSupabaseClient(authenticatedRequest.auth.accessToken)
-    .from("one_time_items")
-    .insert({
-      user_id: authenticatedRequest.auth.userId,
-      title: draft.title,
-      item_type: draft.itemType,
-      scheduled_at: draft.scheduledAt,
-      notes: draft.notes,
-      reminder_offsets: draft.reminderOffsets,
-      calendar_sync_enabled: true,
-    })
-    .select()
-    .single();
-
-  if (error) {
-    response.status(500).json({ message: "The one-time reminder could not be saved." });
-    return;
-  }
-
   try {
-    await storeShortLivedConversation(authenticatedRequest.auth.accessToken, authenticatedRequest.auth.userId, [
-      { role: "agent", content: `Saved your reminder for ${draft.title}.` },
-    ]);
+    const item = await createScheduleService(
+      createScheduleRepository(authenticatedRequest.auth.accessToken, authenticatedRequest.auth.userId),
+    ).createItem({ ...draft, calendarSyncEnabled: true, allowConflictingTime: true });
+    response.status(201).json({ item });
   } catch {
-    // The saved item is the source of truth; history is only a convenience.
+    response.status(500).json({ message: "The one-time reminder could not be saved." });
   }
-
-  response.status(201).json({ item: data });
 });
 
 agentConfirmationsRouter.post("/savings-goal", requireAuthenticatedUser, async (request, response) => {
@@ -131,36 +120,14 @@ agentConfirmationsRouter.post("/savings-goal", requireAuthenticatedUser, async (
 
   const authenticatedRequest = request as AuthenticatedRequest;
   const { draft } = parsed.data;
-  const { data, error } = await createSupabaseClient(authenticatedRequest.auth.accessToken)
-    .from("savings_goals")
-    .insert({
-      user_id: authenticatedRequest.auth.userId,
-      title: draft.title,
-      target_amount: draft.targetAmount,
-      saved_amount: draft.savedAmount,
-      currency: draft.currency,
-      monthly_contribution: draft.monthlyContribution,
-      target_date: draft.targetDate,
-      description: draft.description,
-      reference_url: draft.referenceUrl,
-      status: "active",
-    })
-    .select()
-    .single();
-  if (error) {
-    response.status(500).json({ message: "The savings goal could not be saved." });
-    return;
-  }
-
   try {
-    await storeShortLivedConversation(authenticatedRequest.auth.accessToken, authenticatedRequest.auth.userId, [
-      { role: "agent", content: `Saved your savings goal for ${draft.title}.` },
-    ]);
+    const goal = await createFinanceService(
+      createFinanceRepository(authenticatedRequest.auth.accessToken, authenticatedRequest.auth.userId),
+    ).createGoal({ ...draft, status: "active" });
+    response.status(201).json({ goal });
   } catch {
-    // The goal itself is the source of truth; conversation history is optional.
+    response.status(500).json({ message: "The savings goal could not be saved." });
   }
-
-  response.status(201).json({ goal: data });
 });
 
 agentConfirmationsRouter.post(
@@ -241,85 +208,33 @@ agentConfirmationsRouter.post(
 
     const authenticatedRequest = request as AuthenticatedRequest;
     const { draft } = parsed.data;
-    // startsAt is the recurring reminder/calendar day. dueDay is a payment
-    // deadline reference and must not move the recurring schedule.
-    const firstOccurrenceAt = draft.startsAt;
-    const { data, error } = await createSupabaseClient(authenticatedRequest.auth.accessToken)
-      .from("recurring_plans")
-      .insert({
-        user_id: authenticatedRequest.auth.userId,
+    if (draft.frequency === "custom") {
+      response.status(400).json({ message: "Custom repetition is not supported yet. Choose daily, weekly, monthly, or yearly." });
+      return;
+    }
+    try {
+      const result = await createRecurringService(
+        createRecurringRepository(authenticatedRequest.auth.accessToken, authenticatedRequest.auth.userId),
+      ).createPlan({
         title: draft.title,
         description: draft.description,
-        plan_type: draft.planType,
+        planType: draft.planType,
         amount: draft.amount,
         currency: draft.currency,
         frequency: draft.frequency,
-        interval_count: 1,
-        starts_at: firstOccurrenceAt,
-        ends_at: draft.endsAt,
-        due_day: draft.dueDay,
+        intervalCount: 1,
+        startsAt: draft.startsAt,
+        durationMinutes: draft.durationMinutes,
+        allDay: draft.allDay,
+        endsAt: draft.endsAt,
+        dueDay: draft.dueDay,
         timezone: "Asia/Kuala_Lumpur",
-        reminder_offsets: draft.reminderOffsets,
-        calendar_sync_enabled: true,
-      })
-      .select()
-      .single();
-
-    if (error) {
-      console.error("Supabase could not save confirmed recurring plan.", {
-        code: error.code,
-        details: error.details,
-        hint: error.hint,
-        message: error.message,
+        reminderOffsets: draft.reminderOffsets,
+        calendarSyncEnabled: draft.calendarSyncEnabled,
       });
-      const diagnostic = process.env.NODE_ENV === "production"
-        ? ""
-        : ` Database: ${error.message}`;
-      response.status(500).json({
-        message: `The confirmed recurring plan could not be saved.${diagnostic}`,
-      });
-      return;
-    }
-
-    const occurrenceDates = buildUpcomingOccurrenceDates({
-      startsAt: firstOccurrenceAt,
-      endsAt: draft.endsAt,
-      frequency: draft.frequency,
-      intervalCount: 1,
-    });
-
-    if (occurrenceDates.length > 0) {
-      const { error: occurrencesError } = await createSupabaseClient(authenticatedRequest.auth.accessToken)
-        .from("plan_occurrences")
-        .insert(
-          occurrenceDates.map((scheduledFor) => ({
-            plan_id: data.id,
-            user_id: authenticatedRequest.auth.userId,
-            scheduled_for: scheduledFor,
-            effective_for: scheduledFor,
-            status: "scheduled",
-          })),
-        );
-
-      if (occurrencesError) {
-        response.status(500).json({
-          message: "The recurring plan was saved, but its upcoming occurrences could not be created.",
-        });
-        return;
-      }
-    }
-
-    try {
-      await storeShortLivedConversation(
-        authenticatedRequest.auth.accessToken,
-        authenticatedRequest.auth.userId,
-        [{ role: "agent", content: "Your recurring plan has been saved." }],
-      );
+      response.status(201).json(result);
     } catch {
-      // A saved plan must remain successful even if optional conversation
-      // history is temporarily unavailable.
+      response.status(500).json({ message: "The confirmed recurring plan could not be saved." });
     }
-
-    response.status(201).json({ plan: data, occurrenceCount: occurrenceDates.length });
   },
 );

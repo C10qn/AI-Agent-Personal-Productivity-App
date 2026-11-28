@@ -24,6 +24,13 @@ const conversationMessageSchema = z.object({
 
 const twoDaysInMilliseconds = 2 * 24 * 60 * 60 * 1_000;
 
+// These historic records were written by generic confirmation endpoints,
+// including when a person saved an item from a manual form. They are status
+// events, not turns in a conversation, and must not repopulate the Agent UI.
+export function isLegacyConfirmationMessage(content: string) {
+  return /^(saved your reminder for .+\.|saved your savings goal for .+\.|your recurring plan has been saved\.)$/i.test(content.trim());
+}
+
 export const agentMessagesRouter = Router();
 
 export async function storeShortLivedConversation(
@@ -48,6 +55,24 @@ export async function storeShortLivedConversation(
   if (error) {
     throw new Error("Conversation history could not be saved.");
   }
+}
+
+/**
+ * A small, short-lived transcript is only loaded for a referential follow-up
+ * (for example, "yes, add it at 12"). Persistent plans remain the source of
+ * truth; this exists solely to preserve the subject of the current exchange.
+ */
+export async function loadRecentConversationContext(accessToken: string, userId: string, limit = 6) {
+  const { data, error } = await createSupabaseClient(accessToken)
+    .from("agent_conversation_messages")
+    .select("role, content, created_at")
+    .eq("user_id", userId)
+    .gte("expires_at", new Date().toISOString())
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  if (error) throw new Error("Conversation context could not be loaded.");
+  return (data ?? []).filter((message) => !isLegacyConfirmationMessage(message.content)).reverse()
+    .map((message) => ({ role: message.role, content: message.content }));
 }
 
 agentMessagesRouter.get("/", requireAuthenticatedUser, async (request, response) => {
@@ -76,7 +101,7 @@ agentMessagesRouter.get("/", requireAuthenticatedUser, async (request, response)
   }
 
   response.json({
-    messages: (data ?? []).map((message) => {
+    messages: (data ?? []).filter((message) => !isLegacyConfirmationMessage(message.content)).map((message) => {
       const metadata = message.metadata as { sources?: WebSource[]; searchResults?: WebSearchResult[] } | null | undefined;
       const sources = metadata?.sources;
       const searchResults = metadata?.searchResults;

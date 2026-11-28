@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { reminderActionParamsSchema, reminderDeferSchema, reminderRescheduleSchema } from "./reminderActions.js";
+import {
+  isReadOnlyReminderSource,
+  reminderActionParamsSchema,
+  reminderDeferSchema,
+  reminderRescheduleSchema,
+} from "./reminderActions.js";
 
 describe("reminder dashboard actions", () => {
   it("accepts a valid reminder source and ID", () => {
@@ -8,6 +13,16 @@ describe("reminder dashboard actions", () => {
       source: "single",
       id: "123e4567-e89b-12d3-a456-426614174000",
     }).success).toBe(true);
+  });
+
+  it("accepts imported calendar entries but identifies them as read-only", () => {
+    expect(reminderActionParamsSchema.safeParse({
+      source: "device_calendar",
+      id: "123e4567-e89b-12d3-a456-426614174000",
+    }).success).toBe(true);
+    expect(isReadOnlyReminderSource("device_calendar")).toBe(true);
+    expect(isReadOnlyReminderSource("single")).toBe(false);
+    expect(isReadOnlyReminderSource("recurring")).toBe(false);
   });
 
   it("normalizes a date-only reschedule request to Malaysia midnight", () => {

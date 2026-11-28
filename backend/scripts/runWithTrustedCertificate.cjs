@@ -9,7 +9,10 @@ if (!childEnvironment.NODE_EXTRA_CA_CERTS && existsSync(certificatePath)) {
   childEnvironment.NODE_EXTRA_CA_CERTS = certificatePath;
 }
 
-const child = spawn(process.execPath, process.argv.slice(2), {
+// Corporate antivirus/proxy certificates are installed in the Windows trust
+// store. Node's bundled CA store does not automatically use them, so external
+// providers such as OpenAI can otherwise fail TLS validation locally.
+const child = spawn(process.execPath, ["--use-system-ca", ...process.argv.slice(2)], {
   env: childEnvironment,
   stdio: "inherit",
 });

@@ -1,30 +1,25 @@
-import { useState } from 'react';
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { useState } from "react";
+import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
-import { loginUser, registerUser } from '../services/authService';
-import { colors } from '../theme/colors';
+import { FloatingLabelInput } from "../components/inputs/FloatingLabelInput";
+import { WebAutofillTheme } from "../components/inputs/WebAutofillTheme";
+import { loginUser, registerUser } from "../services/authService";
+import { useTheme } from "../theme/ThemeProvider";
+import { radius, spacing } from "../theme/tokens";
 
-type AuthMode = 'login' | 'register';
+type AuthMode = "login" | "register";
 
+/** A focused entry point that shares the signed-in app's visual language. */
 export function AuthScreen() {
-  const [mode, setMode] = useState<AuthMode>('login');
-  const [username, setUsername] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
+  const [mode, setMode] = useState<AuthMode>("login");
+  const [username, setUsername] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-
-  const isRegistering = mode === 'register';
+  const { colors } = useTheme();
+  const isRegistering = mode === "register";
 
   function switchMode(nextMode: AuthMode) {
     setMode(nextMode);
@@ -34,229 +29,91 @@ export function AuthScreen() {
   async function handleSubmit() {
     const trimmedEmail = email.trim();
     const trimmedUsername = username.trim();
-
     if (!trimmedEmail || !password || (isRegistering && !trimmedUsername)) {
-      setMessage('Please fill in all required fields.');
+      setMessage("Fill in the required fields to continue.");
       return;
     }
-
     if (isRegistering && password !== confirmPassword) {
-      setMessage('Password and confirmation password do not match.');
+      setMessage("Passwords do not match.");
       return;
     }
-
     if (isRegistering && password.length < 6) {
-      setMessage('Use a password with at least 6 characters.');
+      setMessage("Use a password with at least 6 characters.");
       return;
     }
 
     setIsSubmitting(true);
     setMessage(null);
-
     const { data, error } = isRegistering
       ? await registerUser({ username: trimmedUsername, email: trimmedEmail, password })
       : await loginUser({ email: trimmedEmail, password });
-
     setIsSubmitting(false);
 
     if (error) {
       setMessage(error.message);
       return;
     }
-
     if (isRegistering && !data.session) {
-      setMessage('Account created. Please check your email to confirm your account.');
+      setMessage("Account created. Check your email to confirm it.");
       return;
     }
-
-    setPassword('');
-    setConfirmPassword('');
+    setPassword("");
+    setConfirmPassword("");
   }
 
-  return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      style={styles.root}
-    >
-      <View style={styles.panel}>
-        <Text style={styles.title}>AI Personal Management</Text>
-        <Text style={styles.subtitle}>Sign in to manage your finance, schedule, and goals.</Text>
+  const title = isRegistering ? "Create your workspace" : "Sign in to your plan";
+  const subtitle = isRegistering ? "Keep your schedule, routines, money, and goals together." : "Continue with today’s plan, routines, and money.";
 
-        <View style={styles.modeSwitch}>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => switchMode('login')}
-            style={[styles.modeButton, !isRegistering && styles.modeButtonActive]}
-          >
-            <Text style={[styles.modeText, !isRegistering && styles.modeTextActive]}>Login</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => switchMode('register')}
-            style={[styles.modeButton, isRegistering && styles.modeButtonActive]}
-          >
-            <Text style={[styles.modeText, isRegistering && styles.modeTextActive]}>Register</Text>
+  return <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={[styles.root, { backgroundColor: colors.background }]}>
+    <WebAutofillTheme />
+    <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+      <View style={styles.page}>
+        <View style={styles.brand}><Text style={[styles.productName, { color: colors.text }]}>AI Productivity</Text><Text style={[styles.brandDescription, { color: colors.textMuted }]}>Personal command centre</Text></View>
+        <View style={[styles.panel, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>{title}</Text>
+          <Text style={[styles.subtitle, { color: colors.textMuted }]}>{subtitle}</Text>
+
+          <View accessibilityRole="tablist" style={[styles.modeSwitch, { backgroundColor: colors.surfaceMuted }]}>
+            <ModeButton active={!isRegistering} label="Sign in" onPress={() => switchMode("login")} />
+            <ModeButton active={isRegistering} label="Create account" onPress={() => switchMode("register")} />
+          </View>
+
+          {isRegistering ? <FloatingLabelInput autoCapitalize="words" autoComplete="username" containerStyle={styles.fieldSpacing} editable={!isSubmitting} label="Name" onChangeText={setUsername} value={username} /> : null}
+          <FloatingLabelInput autoCapitalize="none" autoComplete="email" containerStyle={styles.fieldSpacing} editable={!isSubmitting} keyboardType="email-address" label="Email" onChangeText={setEmail} textContentType="emailAddress" value={email} />
+          <FloatingLabelInput autoCapitalize="none" autoComplete="off" containerStyle={styles.fieldSpacing} editable={!isSubmitting} importantForAutofill="noExcludeDescendants" label="Password" onChangeText={setPassword} secureTextEntry textContentType="none" value={password} />
+          {isRegistering ? <FloatingLabelInput autoCapitalize="none" autoComplete="off" containerStyle={styles.fieldSpacing} editable={!isSubmitting} importantForAutofill="noExcludeDescendants" label="Confirm password" onChangeText={setConfirmPassword} secureTextEntry textContentType="none" value={confirmPassword} /> : null}
+          {message ? <Text accessibilityLiveRegion="polite" style={[styles.message, { backgroundColor: colors.dangerSoft, color: colors.danger }]}>{message}</Text> : null}
+
+          <Pressable accessibilityLabel={isRegistering ? "Create account" : "Sign in"} accessibilityRole="button" disabled={isSubmitting} onPress={() => void handleSubmit()} style={({ pressed }) => [styles.primaryButton, { backgroundColor: pressed ? colors.primaryPressed : colors.primary }, isSubmitting && styles.disabled]}>
+            {isSubmitting ? <ActivityIndicator color={colors.textInverse} /> : <Text style={[styles.primaryButtonText, { color: colors.textInverse }]}>{isRegistering ? "Create account" : "Sign in"}</Text>}
           </Pressable>
         </View>
-
-        {isRegistering ? (
-          <TextInput
-            autoCapitalize="words"
-            editable={!isSubmitting}
-            onChangeText={setUsername}
-            placeholder="Username"
-            placeholderTextColor={colors.mutedText}
-            style={styles.input}
-            value={username}
-          />
-        ) : null}
-
-        <TextInput
-          autoCapitalize="none"
-          autoComplete="email"
-          editable={!isSubmitting}
-          keyboardType="email-address"
-          onChangeText={setEmail}
-          placeholder="Email"
-          placeholderTextColor={colors.mutedText}
-          style={styles.input}
-          value={email}
-        />
-
-        <TextInput
-          autoCapitalize="none"
-          editable={!isSubmitting}
-          onChangeText={setPassword}
-          placeholder="Password"
-          placeholderTextColor={colors.mutedText}
-          secureTextEntry
-          style={styles.input}
-          value={password}
-        />
-
-        {isRegistering ? (
-          <TextInput
-            autoCapitalize="none"
-            editable={!isSubmitting}
-            onChangeText={setConfirmPassword}
-            placeholder="Confirm password"
-            placeholderTextColor={colors.mutedText}
-            secureTextEntry
-            style={styles.input}
-            value={confirmPassword}
-          />
-        ) : null}
-
-        {message ? <Text style={styles.message}>{message}</Text> : null}
-
-        <Pressable
-          accessibilityRole="button"
-          disabled={isSubmitting}
-          onPress={handleSubmit}
-          style={({ pressed }) => [
-            styles.primaryButton,
-            (pressed || isSubmitting) && styles.primaryButtonPressed,
-          ]}
-        >
-          {isSubmitting ? (
-            <ActivityIndicator color={colors.surface} />
-          ) : (
-            <Text style={styles.primaryButtonText}>{isRegistering ? 'Create account' : 'Login'}</Text>
-          )}
-        </Pressable>
       </View>
-    </KeyboardAvoidingView>
-  );
+    </ScrollView>
+  </KeyboardAvoidingView>;
+}
+
+function ModeButton({ active, label, onPress }: { active: boolean; label: string; onPress: () => void }) {
+  const { colors } = useTheme();
+  return <Pressable accessibilityRole="tab" accessibilityState={{ selected: active }} onPress={onPress} style={({ pressed }) => [styles.modeButton, { backgroundColor: active ? colors.surface : "transparent", borderColor: active ? colors.border : "transparent" }, pressed && { backgroundColor: colors.surfacePressed }]}><Text style={[styles.modeText, { color: active ? colors.primary : colors.textMuted }]}>{label}</Text></Pressable>;
 }
 
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    justifyContent: 'center',
-    padding: 20,
-    backgroundColor: colors.background,
-  },
-  panel: {
-    width: '100%',
-    maxWidth: 430,
-    alignSelf: 'center',
-    padding: 22,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  title: {
-    color: colors.text,
-    fontSize: 24,
-    fontWeight: '700',
-  },
-  subtitle: {
-    marginTop: 8,
-    color: colors.mutedText,
-    fontSize: 15,
-    lineHeight: 22,
-  },
-  modeSwitch: {
-    flexDirection: 'row',
-    gap: 8,
-    marginTop: 24,
-    marginBottom: 16,
-    padding: 4,
-    borderRadius: 8,
-    backgroundColor: colors.background,
-  },
-  modeButton: {
-    flex: 1,
-    minHeight: 42,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 6,
-  },
-  modeButtonActive: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  modeText: {
-    color: colors.mutedText,
-    fontSize: 15,
-    fontWeight: '600',
-  },
-  modeTextActive: {
-    color: colors.primary,
-  },
-  input: {
-    minHeight: 48,
-    marginTop: 12,
-    paddingHorizontal: 14,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 8,
-    color: colors.text,
-    backgroundColor: colors.surface,
-    fontSize: 16,
-  },
-  message: {
-    marginTop: 14,
-    color: colors.accent,
-    fontSize: 14,
-    lineHeight: 20,
-  },
-  primaryButton: {
-    minHeight: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 18,
-    borderRadius: 8,
-    backgroundColor: colors.primary,
-  },
-  primaryButtonPressed: {
-    opacity: 0.78,
-  },
-  primaryButtonText: {
-    color: colors.surface,
-    fontSize: 16,
-    fontWeight: '700',
-  },
+  root: { flex: 1 },
+  scroll: { flexGrow: 1, justifyContent: "center", padding: spacing[5] },
+  page: { alignSelf: "center", maxWidth: 430, width: "100%" },
+  brand: { alignItems: "flex-start", gap: spacing[1], marginBottom: spacing[6] },
+  productName: { fontSize: 18, fontWeight: "600" },
+  brandDescription: { fontSize: 13 },
+  panel: { borderRadius: radius.lg, borderWidth: 1, padding: spacing[5] },
+  title: { fontSize: 28, fontWeight: "600" },
+  subtitle: { fontSize: 15, lineHeight: 22, marginTop: spacing[2] },
+  modeSwitch: { flexDirection: "row", gap: spacing[1], marginBottom: spacing[3], marginTop: spacing[5], padding: spacing[1], borderRadius: radius.md },
+  modeButton: { alignItems: "center", borderRadius: 12, borderWidth: 1, flex: 1, justifyContent: "center", minHeight: 44, paddingHorizontal: spacing[2] },
+  modeText: { fontSize: 14, fontWeight: "500" },
+  fieldSpacing: { marginTop: spacing[3] },
+  message: { borderRadius: radius.sm, fontSize: 14, lineHeight: 20, marginTop: spacing[3], padding: spacing[3] },
+  primaryButton: { alignItems: "center", borderRadius: radius.md, justifyContent: "center", marginTop: spacing[5], minHeight: 52, paddingHorizontal: spacing[4] },
+  primaryButtonText: { fontSize: 16, fontWeight: "600" },
+  disabled: { opacity: 0.55 },
 });

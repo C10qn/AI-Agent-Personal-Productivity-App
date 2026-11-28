@@ -1,13 +1,16 @@
 import { Router } from "express";
 import { z } from "zod";
 
-import { createSupabaseClient } from "../lib/supabase.js";
+import { createRecurringRepository } from "../modules/recurring/recurringRepository.js";
+import { createRecurringService } from "../modules/recurring/recurringService.js";
+import { createScheduleRepository } from "../modules/schedule/scheduleRepository.js";
+import { createScheduleService } from "../modules/schedule/scheduleService.js";
 import {
   type AuthenticatedRequest,
   requireAuthenticatedUser,
 } from "../middleware/requireAuthenticatedUser.js";
 
-const reminderSourceSchema = z.enum(["recurring", "single"]);
+const reminderSourceSchema = z.enum(["recurring", "single", "device_calendar"]);
 const reminderIdSchema = z.string().uuid();
 const scheduledAtSchema = z
   .string()
@@ -20,6 +23,11 @@ export const reminderActionParamsSchema = z.object({
   id: reminderIdSchema,
 });
 
+/** Imported device calendar events are displayed in the agenda but never mutated by this app. */
+export function isReadOnlyReminderSource(source: z.infer<typeof reminderSourceSchema>) {
+  return source === "device_calendar";
+}
+
 export const reminderRescheduleSchema = z.object({
   scheduledAt: scheduledAtSchema,
 });
@@ -30,26 +38,15 @@ export const reminderDeferSchema = z.object({
 
 export const reminderActionsRouter = Router();
 
-async function updateReminder(
-  authenticatedRequest: AuthenticatedRequest,
-  source: z.infer<typeof reminderSourceSchema>,
-  id: string,
-  update: Record<string, unknown>,
-) {
-  const client = createSupabaseClient(authenticatedRequest.auth.accessToken);
-  const table = source === "recurring" ? "plan_occurrences" : "one_time_items";
-  const { data, error } = await client
-    .from(table)
-    .update(update)
-    .eq("id", id)
-    .eq("user_id", authenticatedRequest.auth.userId)
-    .select()
-    .maybeSingle();
-
-  return { data, error };
+function scheduleServiceFor(request: AuthenticatedRequest) {
+  return createScheduleService(createScheduleRepository(request.auth.accessToken, request.auth.userId));
 }
 
-reminderActionsRouter.post("/:source/:id/complete", requireAuthenticatedUser, async (request, response) => {
+function recurringServiceFor(request: AuthenticatedRequest) {
+  return createRecurringService(createRecurringRepository(request.auth.accessToken, request.auth.userId));
+}
+
+reminderActionsRouter.post("/:source/:id/complete", requireAuthenticatedUser, async (request, response, next) => {
   const params = reminderActionParamsSchema.safeParse(request.params);
   if (!params.success) {
     response.status(400).json({ message: "The reminder action is invalid." });
@@ -57,24 +54,24 @@ reminderActionsRouter.post("/:source/:id/complete", requireAuthenticatedUser, as
   }
 
   const authenticatedRequest = request as AuthenticatedRequest;
-  const update = params.data.source === "recurring"
-    ? { status: "completed", completed_at: new Date().toISOString() }
-    : { status: "completed" };
-  const { data, error } = await updateReminder(authenticatedRequest, params.data.source, params.data.id, update);
-
-  if (error) {
-    response.status(500).json({ message: "The reminder could not be completed." });
+  if (isReadOnlyReminderSource(params.data.source)) {
+    response.status(409).json({ message: "Imported calendar events are read-only. Mark this event complete in its original calendar." });
     return;
   }
-  if (!data) {
-    response.status(404).json({ message: "This reminder is no longer available." });
+  if (params.data.source === "single") {
+    try {
+      response.json({ reminder: await scheduleServiceFor(authenticatedRequest).completeItem(params.data.id) });
+    } catch (error) {
+      next(error);
+    }
     return;
   }
-
-  response.json({ reminder: data });
+  try {
+    response.json({ reminder: await recurringServiceFor(authenticatedRequest).completeOccurrence(params.data.id) });
+  } catch (error) { next(error); }
 });
 
-reminderActionsRouter.post("/:source/:id/reschedule", requireAuthenticatedUser, async (request, response) => {
+reminderActionsRouter.post("/:source/:id/reschedule", requireAuthenticatedUser, async (request, response, next) => {
   const params = reminderActionParamsSchema.safeParse(request.params);
   const body = reminderRescheduleSchema.safeParse(request.body);
   if (!params.success || !body.success) {
@@ -83,24 +80,24 @@ reminderActionsRouter.post("/:source/:id/reschedule", requireAuthenticatedUser, 
   }
 
   const authenticatedRequest = request as AuthenticatedRequest;
-  const update = params.data.source === "recurring"
-    ? { status: "deferred", effective_for: body.data.scheduledAt }
-    : { status: "scheduled", scheduled_at: body.data.scheduledAt };
-  const { data, error } = await updateReminder(authenticatedRequest, params.data.source, params.data.id, update);
-
-  if (error) {
-    response.status(500).json({ message: "The reminder could not be rescheduled." });
+  if (isReadOnlyReminderSource(params.data.source)) {
+    response.status(409).json({ message: "Imported calendar events are read-only. Change this event in its original calendar." });
     return;
   }
-  if (!data) {
-    response.status(404).json({ message: "This reminder is no longer available." });
+  if (params.data.source === "single") {
+    try {
+      response.json({ reminder: await scheduleServiceFor(authenticatedRequest).rescheduleItem(params.data.id, body.data.scheduledAt) });
+    } catch (error) {
+      next(error);
+    }
     return;
   }
-
-  response.json({ reminder: data });
+  try {
+    response.json({ reminder: await recurringServiceFor(authenticatedRequest).rescheduleOccurrence(params.data.id, body.data.scheduledAt) });
+  } catch (error) { next(error); }
 });
 
-reminderActionsRouter.post("/:source/:id/defer", requireAuthenticatedUser, async (request, response) => {
+reminderActionsRouter.post("/:source/:id/defer", requireAuthenticatedUser, async (request, response, next) => {
   const params = reminderActionParamsSchema.safeParse(request.params);
   const body = reminderDeferSchema.safeParse(request.body);
   if (!params.success || !body.success) {
@@ -109,41 +106,19 @@ reminderActionsRouter.post("/:source/:id/defer", requireAuthenticatedUser, async
   }
 
   const authenticatedRequest = request as AuthenticatedRequest;
-  const client = createSupabaseClient(authenticatedRequest.auth.accessToken);
-  const isRecurring = params.data.source === "recurring";
-  const dateColumn = isRecurring ? "effective_for" : "scheduled_at";
-  const table = isRecurring ? "plan_occurrences" : "one_time_items";
-  const { data: current, error: loadError } = await client
-    .from(table)
-    .select(`id, ${dateColumn}`)
-    .eq("id", params.data.id)
-    .eq("user_id", authenticatedRequest.auth.userId)
-    .maybeSingle();
-
-  if (loadError) {
-    response.status(500).json({ message: "The reminder could not be loaded." });
+  if (isReadOnlyReminderSource(params.data.source)) {
+    response.status(409).json({ message: "Imported calendar events are read-only. Change this event in its original calendar." });
     return;
   }
-  if (!current) {
-    response.status(404).json({ message: "This reminder is no longer available." });
+  if (params.data.source === "single") {
+    try {
+      response.json({ reminder: await scheduleServiceFor(authenticatedRequest).deferItem(params.data.id, body.data.deferDays) });
+    } catch (error) {
+      next(error);
+    }
     return;
   }
-
-  const currentDate = new Date((current as Record<string, string>)[dateColumn]);
-  currentDate.setUTCDate(currentDate.getUTCDate() + body.data.deferDays);
-  const update = isRecurring
-    ? { status: "deferred", effective_for: currentDate.toISOString() }
-    : { status: "scheduled", scheduled_at: currentDate.toISOString() };
-  const { data, error } = await updateReminder(authenticatedRequest, params.data.source, params.data.id, update);
-
-  if (error) {
-    response.status(500).json({ message: "The reminder could not be moved." });
-    return;
-  }
-  if (!data) {
-    response.status(404).json({ message: "This reminder is no longer available." });
-    return;
-  }
-
-  response.json({ reminder: data });
+  try {
+    response.json({ reminder: await recurringServiceFor(authenticatedRequest).deferOccurrence(params.data.id, body.data.deferDays) });
+  } catch (error) { next(error); }
 });

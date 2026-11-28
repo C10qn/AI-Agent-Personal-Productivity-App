@@ -66,6 +66,25 @@ describe("agent intake response", () => {
     expect(agentIntakeOutputSchema.safeParse(normalized).success).toBe(true);
   });
 
+  it("preserves all-day intent through the agent intake contract", () => {
+    const normalized = normalizeAgentOutput({
+      action: "propose_one_time_item",
+      question: "I’ll add Submit Capstone Chapter 4 as an all-day task.",
+      draft: {},
+      oneTimeDraft: {
+        title: "Submit Capstone Chapter 4",
+        itemType: "task",
+        scheduledAt: "2026-11-20T00:00:00+08:00",
+        durationMinutes: 1_440,
+        allDay: true,
+        notes: null,
+      },
+    });
+
+    const parsed = agentIntakeOutputSchema.parse(normalized);
+    expect(parsed.oneTimeDraft).toMatchObject({ durationMinutes: 1_440, allDay: true });
+  });
+
   it("keeps a place reply inside an in-progress appointment intake", () => {
     expect(hasPendingOneTimeIntake({
       title: "doctor appointment",
@@ -383,7 +402,7 @@ describe("agent intake response", () => {
 
   it("turns the user's answer into a helpful reminder description before proposing the save", () => {
     expect(completePendingReminderDetails({
-      title: "take a med", itemType: "task", scheduledAt: "2026-10-04T17:00:00+08:00", notes: null, reminderOffsets: [0],
+      title: "take a med", itemType: "task", scheduledAt: "2026-10-04T17:00:00+08:00", durationMinutes: 60, allDay: false, notes: null, reminderOffsets: [0],
     }, "Panadol")).toMatchObject({
       action: "propose_one_time_item",
       oneTimeDraft: { notes: "Medication details: Panadol" },
@@ -435,7 +454,7 @@ describe("agent intake response", () => {
       occurrenceId: null,
       deferDays: null,
       draft: emptyAgentDraft,
-      oneTimeDraft: { title: "meeting", itemType: null, scheduledAt: null, notes: null, reminderOffsets: [] },
+      oneTimeDraft: { title: "meeting", itemType: null, scheduledAt: null, durationMinutes: null, allDay: null, notes: null, reminderOffsets: [] },
       savingsGoalDraft: emptySavingsGoalDraft,
     })).toMatchObject({
       question: "What time is your meeting?",

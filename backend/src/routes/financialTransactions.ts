@@ -10,9 +10,11 @@ import {
 const transactionFields = {
   transactionType: z.enum(["expense", "income"]),
   title: z.string().trim().min(1).max(120),
-  amount: z.number().positive(),
+  // A transaction amount is always an unsigned, finite magnitude. Its
+  // direction comes from transactionType, never from a signed amount.
+  amount: z.number().finite().positive(),
   currency: z.string().trim().length(3).toUpperCase().default("MYR"),
-  category: z.string().trim().min(1).max(60).optional(),
+  category: z.enum(["Food", "Transport", "Bills", "Personal", "Other"]).optional(),
   occurredAt: z.string().datetime({ offset: true }),
   notes: z.string().trim().max(2_000).optional(),
   planOccurrenceId: z.string().uuid().nullable().optional(),

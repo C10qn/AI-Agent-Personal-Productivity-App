@@ -6,10 +6,34 @@ export type AgentDraft = {
   currency: string | null;
   frequency: "daily" | "weekly" | "monthly" | "yearly" | "custom" | null;
   startsAt: string | null;
+  durationMinutes: number | null;
+  allDay: boolean | null;
   endsAt: string | null;
   dueDay: number | null;
   reminderOffsets: number[];
   calendarSyncEnabled: boolean | null;
+};
+
+export type UserProfile = {
+  displayName: string;
+  email: string;
+  universityName: string | null;
+  programme: string | null;
+  country: string | null;
+  stateRegion: string | null;
+  city: string | null;
+  occupation: string | null;
+  age: number | null;
+  monthlySalary: number | null;
+  preferredCurrency: string;
+  incomePayday: number;
+  monthlySpendingTarget: number | null;
+  defaultTaskDurationMinutes: number;
+  defaultReminderMinutes: number;
+  responseStyle: "concise" | "detailed";
+  proactiveSuggestionsEnabled: boolean;
+  showActionTrace: boolean;
+  calendarSyncEnabled: boolean;
 };
 
 export type AgentResponse = {
@@ -27,6 +51,8 @@ export type AgentResponse = {
   financialTransactionDraft?: FinancialTransactionDraft;
   sources?: WebSource[];
   searchResults?: WebSearchResult[];
+  trace?: Array<{ kind: string; label: string; toolName?: string }>;
+  pendingActionId?: string;
 };
 
 export type WebSource = {
@@ -40,6 +66,8 @@ export type OneTimeItemDraft = {
   title: string | null;
   itemType: "task" | "appointment" | "payment" | null;
   scheduledAt: string | null;
+  durationMinutes: number | null;
+  allDay: boolean | null;
   notes: string | null;
   reminderOffsets: number[];
 };
@@ -76,7 +104,8 @@ export type ConversationMessage = {
 
 export type DashboardReminder = {
   id: string;
-  source: "recurring" | "single";
+  source: "recurring" | "single" | "device_calendar";
+  planId?: string | null;
   title: string;
   planType: "payment" | "activity" | "agent_task" | "task" | "appointment";
   amount: number | string | null;
@@ -84,23 +113,36 @@ export type DashboardReminder = {
   dueDay: number | null;
   scheduledFor: string;
   effectiveFor: string;
-  status: "scheduled" | "due" | "deferred";
+  status: "scheduled" | "due" | "deferred" | "completed" | "paid";
+  durationMinutes?: number | null;
+  allDay?: boolean | null;
+  notes?: string | null;
+  readOnly?: boolean;
 };
 
 export type DashboardData = {
   today: DashboardReminder[];
   upcoming: DashboardReminder[];
+  overdue: DashboardReminder[];
   savingsGoals: SavingsGoalSummary[];
+  routineProgress: { weekly: RoutineProgress[]; monthly: RoutineProgress[] };
+  upcomingPayment: DashboardReminder | null;
+  endOfDayReview: { completed: number; unfinished: number } | null;
 };
+
+export type RoutineProgress = { planId: string; title: string; completed: number; scheduled: number };
 
 export type RecurringPlan = {
   id: string;
   title: string;
+  description: string | null;
   plan_type: "payment" | "activity" | "agent_task";
   amount: number | string | null;
   currency: string | null;
   frequency: "daily" | "weekly" | "monthly" | "yearly" | "custom";
   starts_at: string;
+  duration_minutes: number;
+  all_day: boolean;
   ends_at: string | null;
   status: "active" | "paused" | "completed" | "cancelled";
   calendar_sync_enabled: boolean;
@@ -118,6 +160,27 @@ export type SavingsGoal = {
   description: string | null;
   reference_url: string | null;
   status: "active" | "completed" | "archived";
+};
+
+export type SavingsGoalContribution = {
+  id: string;
+  amount: number | string;
+  currency: string;
+  note: string | null;
+  contributed_at: string;
+};
+
+export type ScheduleConflict = {
+  id: string;
+  source: "schedule" | "recurring" | "device_calendar";
+  title: string;
+  startsAt: string;
+  endsAt: string;
+};
+
+export type ScheduleAvailability = {
+  conflicts: ScheduleConflict[];
+  suggestions: string[];
 };
 
 export type SavingsGoalSummary = {
@@ -138,12 +201,24 @@ export type SavingsGoalSummary = {
 
 export type FinanceSummary = {
   profile: { availableBalance: number; currency: string } | null;
+  preferences: { currency: string; incomePayday: number; monthlySpendingTarget: number | null; };
+  budget: { currency: string; target: number; spent: number; remaining: number } | null;
   month: {
     start: string;
     end: string;
     totalsByCurrency: Array<{ currency: string; income: number; expenses: number; net: number }>;
   };
   savingsGoals: SavingsGoalSummary[];
+  allocation?: {
+    byCurrency: Array<{
+      currency: string;
+      availableBalance: number;
+      allocatedToGoals: number;
+      freeToUse: number;
+      unallocatedMoney: number;
+      allocationShortfall: number;
+    }>;
+  };
 };
 
 export type FinancialTransaction = {
@@ -154,6 +229,51 @@ export type FinancialTransaction = {
   currency: string;
   category: string | null;
   occurred_at: string;
+  notes: string | null;
+};
+
+export type CalendarSyncResult = {
+  deviceCalendarEventId: string | null;
+  status: "synced" | "failed" | "deleted";
+  error: string | null;
+};
+
+export type RecurringCalendarSyncResult = Omit<CalendarSyncResult, "status"> & {
+  status: "synced" | "failed" | "deleted";
+};
+
+export type DeviceCalendarScheduleCandidate = {
+  id: string;
+  title: string;
+  item_type: "task" | "appointment" | "payment";
+  scheduled_at: string;
+  duration_minutes: number;
+  all_day: boolean;
+  notes: string | null;
+  reminder_offsets: number[];
+  device_calendar_event_id: string | null;
+  operation: "upsert" | "delete";
+};
+
+export type DeviceCalendarRecurringCandidate = {
+  id: string;
+  title: string;
+  effective_for: string;
+  duration_minutes: number;
+  all_day: boolean;
+  reminder_offsets: number[];
+  calendar_event_id: string | null;
+  operation: "upsert" | "delete";
+};
+
+export type ImportedDeviceCalendarEvent = {
+  externalEventId: string;
+  calendarName: string;
+  title: string;
+  startsAt: string;
+  endsAt: string | null;
+  allDay: boolean;
+  location: string | null;
   notes: string | null;
 };
 
@@ -212,6 +332,18 @@ export async function loadConversationMessages(accessToken: string) {
   return payload.messages ?? [];
 }
 
+export async function loadUserProfile(accessToken: string) {
+  const payload = await readRequest<{ profile?: UserProfile }>("/api/v1/profile", accessToken);
+  if (!payload.profile) throw new Error("Your profile could not be found.");
+  return payload.profile;
+}
+
+export async function updateUserProfile(accessToken: string, input: Partial<Omit<UserProfile, "email">>) {
+  const payload = await request("/api/v1/profile", accessToken, input, "PATCH") as { profile?: UserProfile };
+  if (!payload.profile) throw new Error("Your profile could not be saved.");
+  return payload.profile;
+}
+
 export async function loadDashboard(accessToken: string) {
   const response = await fetch(`${requireApiBaseUrl()}/api/v1/dashboard`, {
     headers: { Authorization: `Bearer ${accessToken}` },
@@ -222,12 +354,93 @@ export async function loadDashboard(accessToken: string) {
     throw new Error(payload.message ?? "Dashboard could not be loaded.");
   }
 
-  return { today: payload.today ?? [], upcoming: payload.upcoming ?? [], savingsGoals: payload.savingsGoals ?? [] };
+  return {
+    today: payload.today ?? [],
+    upcoming: payload.upcoming ?? [],
+    overdue: payload.overdue ?? [],
+    savingsGoals: payload.savingsGoals ?? [],
+    routineProgress: payload.routineProgress ?? { weekly: [], monthly: [] },
+    upcomingPayment: payload.upcomingPayment ?? null,
+    endOfDayReview: payload.endOfDayReview ?? null,
+  };
 }
 
 export async function loadRecurringPlans(accessToken: string) {
   const payload = await readRequest<{ plans?: RecurringPlan[] }>("/api/v1/recurring-plans", accessToken);
   return payload.plans ?? [];
+}
+
+export async function checkScheduleAvailability(accessToken: string, input: { scheduledAt: string; durationMinutes: number; allDay: boolean; excludeItemId?: string; excludePlanId?: string }) {
+  return request("/api/v1/schedule/availability", accessToken, input) as Promise<ScheduleAvailability>;
+}
+
+export async function updateRecurringPlan(accessToken: string, planId: string, input: Partial<{
+  title: string;
+  description: string | null;
+  planType: "payment" | "activity" | "agent_task";
+  amount: number | null;
+  currency: string | null;
+  frequency: "daily" | "weekly" | "monthly" | "yearly";
+  startsAt: string;
+  durationMinutes: number;
+  allDay: boolean;
+  endsAt: string | null;
+}>) {
+  return request(`/api/v1/recurring/plans/${planId}`, accessToken, input, "PATCH");
+}
+
+export async function pauseRecurringPlan(accessToken: string, planId: string) {
+  return request(`/api/v1/recurring/plans/${planId}/pause`, accessToken, {});
+}
+
+export async function resumeRecurringPlan(accessToken: string, planId: string) {
+  return request(`/api/v1/recurring/plans/${planId}/resume`, accessToken, {});
+}
+
+/** Cancelling keeps historical records intact while removing the plan from active views. */
+export async function cancelRecurringPlan(accessToken: string, planId: string) {
+  return request(`/api/v1/recurring/plans/${planId}/cancel`, accessToken, {});
+}
+
+export async function cancelRecurringOccurrence(accessToken: string, occurrenceId: string) {
+  return request(`/api/v1/recurring/occurrences/${occurrenceId}/cancel`, accessToken, {});
+}
+
+/** Marks one recurring payment as paid and records its expense in one server-side transaction. */
+export async function markRecurringPaymentPaid(accessToken: string, occurrenceId: string, amount: number | null = null) {
+  return request(`/api/v1/recurring/occurrences/${occurrenceId}/mark-paid`, accessToken, { amount });
+}
+
+export async function updateScheduleItem(accessToken: string, itemId: string, input: { title: string; scheduledAt: string; durationMinutes: number; allDay: boolean; notes: string | null }) {
+  return request(`/api/v1/schedule/items/${itemId}`, accessToken, input, "PATCH");
+}
+
+export async function cancelScheduleItem(accessToken: string, itemId: string) {
+  return request(`/api/v1/schedule/items/${itemId}/cancel`, accessToken, {});
+}
+
+/** Calendar endpoints are used only by the Android implementation. The web
+ * app shares the resulting agenda data, but never attempts device-calendar I/O. */
+export async function loadScheduleCalendarSyncCandidates(accessToken: string) {
+  const payload = await readRequest<{ items?: DeviceCalendarScheduleCandidate[] }>("/api/v1/schedule/calendar-sync/candidates", accessToken);
+  return payload.items ?? [];
+}
+
+export async function recordScheduleCalendarSyncResult(accessToken: string, itemId: string, input: CalendarSyncResult) {
+  return request(`/api/v1/schedule/items/${itemId}/calendar-sync-result`, accessToken, input);
+}
+
+export async function loadRecurringCalendarSyncCandidates(accessToken: string) {
+  const payload = await readRequest<{ occurrences?: DeviceCalendarRecurringCandidate[] }>("/api/v1/recurring/calendar-sync/candidates", accessToken);
+  return payload.occurrences ?? [];
+}
+
+export async function recordRecurringCalendarSyncResult(accessToken: string, occurrenceId: string, input: RecurringCalendarSyncResult) {
+  return request(`/api/v1/recurring/occurrences/${occurrenceId}/calendar-sync-result`, accessToken, input);
+}
+
+export async function importDeviceCalendarEvents(accessToken: string, events: ImportedDeviceCalendarEvent[], window: { windowStart: string; windowEnd: string }) {
+  return request("/api/v1/schedule/calendar-imports", accessToken, { events, ...window });
 }
 
 async function readRequest<T>(path: string, accessToken: string) {
@@ -253,10 +466,6 @@ export async function loadSavingsGoals(accessToken: string) {
   return payload.goals ?? [];
 }
 
-export async function saveFinancialProfile(accessToken: string, availableBalance: number, currency = "MYR") {
-  return request("/api/v1/finance/profile", accessToken, { availableBalance, currency }, "PUT");
-}
-
 export async function createSavingsGoal(accessToken: string, input: {
   title: string;
   targetAmount: number;
@@ -277,6 +486,17 @@ export async function createFinancialTransaction(accessToken: string, input: {
   notes?: string;
 }) {
   return request("/api/v1/financial-transactions", accessToken, input);
+}
+
+/** A deterministic, post-save Finance Coach check. Null means no warning is needed. */
+export async function getTransactionCoachAdvice(accessToken: string, input: {
+  transactionType: "income" | "expense";
+  title: string;
+  amount: number;
+  currency?: string;
+}): Promise<string | null> {
+  const payload = await request("/api/v1/finance/coach/transaction-advice", accessToken, input);
+  return typeof payload.advice === "string" ? payload.advice : null;
 }
 
 export async function updateFinancialTransaction(accessToken: string, transactionId: string, input: Partial<{
@@ -310,11 +530,52 @@ export async function updateSavingsGoal(accessToken: string, goalId: string, inp
 }
 
 export async function deleteSavingsGoal(accessToken: string, goalId: string) {
-  return request(`/api/v1/savings-goals/${goalId}`, accessToken, {}, "DELETE");
+  return request(`/api/v1/finance/goals/${goalId}`, accessToken, {}, "DELETE");
 }
 
-export async function askAgent(accessToken: string, message: string, draft: AgentDraft, oneTimeDraft: OneTimeItemDraft, savingsGoalDraft: SavingsGoalDraft, financialTransactionDraft: FinancialTransactionDraft) {
-  return (await request("/api/v1/agent/intake", accessToken, { message, draft, oneTimeDraft, savingsGoalDraft, financialTransactionDraft })) as AgentResponse;
+/** Records a real goal contribution and preserves its audit history. */
+export async function addSavingsGoalContribution(accessToken: string, goalId: string, amount: number, note: string | null = null) {
+  return request(`/api/v1/finance/goals/${goalId}/contributions`, accessToken, { amount, note });
+}
+
+export async function loadSavingsGoalContributions(accessToken: string, goalId: string) {
+  const payload = await readRequest<{ contributions?: SavingsGoalContribution[] }>(`/api/v1/finance/goals/${goalId}/contributions`, accessToken);
+  return payload.contributions ?? [];
+}
+
+export type CoachMode = "plan" | "finance" | "goals" | "end_of_day";
+export type CoachHistoryTurn = { role: "user" | "agent"; content: string };
+
+export async function askAgent(accessToken: string, message: string, draft: AgentDraft, oneTimeDraft: OneTimeItemDraft, savingsGoalDraft: SavingsGoalDraft, financialTransactionDraft: FinancialTransactionDraft, transient = false, coachMode?: CoachMode, coachHistory: CoachHistoryTurn[] = []) {
+  const payload = await request("/api/v1/agent/orchestrate", accessToken, { message, transient, ...(coachMode ? { coachMode } : {}), ...(transient ? { coachHistory } : {}) }) as {
+    message?: string;
+    action?: "ask_question" | "answer_conversation";
+    options?: Array<{ label: string; value: string }>;
+    pendingActionId?: string;
+    sources?: WebSource[];
+    searchResults?: WebSearchResult[];
+    trace?: Array<{ kind: string; label: string; toolName?: string }>;
+  };
+  // The server executes validated tools and returns a structured follow-up
+  // when it needs one more answer. The screen keeps its existing composer and
+  // choice-chip presentation while pending state lives securely on the server.
+  return {
+    action: payload.action === "ask_question" ? "ask_question" : "answer_conversation",
+    question: payload.message ?? "The agent did not return a response.",
+    field: null,
+    options: payload.options ?? [],
+    allowFreeText: true,
+    occurrenceId: null,
+    deferDays: null,
+    draft,
+    oneTimeDraft,
+    savingsGoalDraft,
+    financialTransactionDraft,
+    pendingActionId: payload.pendingActionId,
+    sources: payload.sources,
+    searchResults: payload.searchResults,
+    trace: payload.trace ?? [],
+  } as AgentResponse;
 }
 
 export async function confirmRecurringPlan(accessToken: string, draft: AgentDraft) {

@@ -44,6 +44,10 @@ describe("recurring plan list filter", () => {
 describe("Bearer access tokens", () => {
   it("extracts a valid bearer token", () => {
     expect(extractBearerToken("Bearer example-token")).toBe("example-token");
+    expect(extractBearerToken("  bearer example-token  ")).toBe("example-token");
     expect(extractBearerToken(undefined)).toBeNull();
+    expect(extractBearerToken("Basic example-token")).toBeNull();
+    expect(extractBearerToken("Bearer    ")).toBeNull();
+    expect(extractBearerToken("Bearer token extra")).toBeNull();
   });
 });

@@ -10,7 +10,7 @@ export type AuthenticatedRequest = Request & {
 };
 
 export function extractBearerToken(authorization: string | undefined) {
-  const match = authorization?.match(/^Bearer\s+(.+)$/i);
+  const match = authorization?.trim().match(/^Bearer\s+(\S+)$/i);
   return match?.[1] ?? null;
 }
 

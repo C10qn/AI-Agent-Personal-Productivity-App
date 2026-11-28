@@ -22,6 +22,7 @@ import {
   type AuthenticatedRequest,
   requireAuthenticatedUser,
 } from "../middleware/requireAuthenticatedUser.js";
+import { classifyAgentFailure } from "../lib/agentFailure.js";
 
 const agentIntakeRequestSchema = z.object({
   message: z.string().trim().min(1).max(2_000),
@@ -29,6 +30,7 @@ const agentIntakeRequestSchema = z.object({
   oneTimeDraft: oneTimeItemDraftSchema.optional(),
   savingsGoalDraft: savingsGoalDraftSchema.optional(),
   financialTransactionDraft: financialTransactionDraftSchema.optional(),
+  transient: z.boolean().optional().default(false),
 });
 
 export const agentIntakeRouter = Router();
@@ -366,7 +368,7 @@ agentIntakeRouter.post("/", (request, response, next) => {
     }
   }
 
-  if (!isAgentDemoMode()) {
+  if (!isAgentDemoMode() && !parsed.data.transient) {
     const authenticatedRequest = request as AuthenticatedRequest;
     try {
       // Store the user's turn first so manually entered messages and option
@@ -395,7 +397,7 @@ agentIntakeRouter.post("/", (request, response, next) => {
         savingsGoalDraft: parsed.data.savingsGoalDraft ?? emptySavingsGoalDraft,
       };
 
-      if (!isAgentDemoMode()) {
+      if (!isAgentDemoMode() && !parsed.data.transient) {
         const authenticatedRequest = request as AuthenticatedRequest;
         try {
           await storeShortLivedConversation(authenticatedRequest.auth.accessToken, authenticatedRequest.auth.userId, [
@@ -426,7 +428,7 @@ agentIntakeRouter.post("/", (request, response, next) => {
         financialTransactionDraft: parsed.data.financialTransactionDraft ?? emptyFinancialTransactionDraft,
       };
 
-      if (!isAgentDemoMode()) {
+      if (!isAgentDemoMode() && !parsed.data.transient) {
         const authenticatedRequest = request as AuthenticatedRequest;
         try {
           await storeShortLivedConversation(authenticatedRequest.auth.accessToken, authenticatedRequest.auth.userId, [
@@ -457,8 +459,10 @@ agentIntakeRouter.post("/", (request, response, next) => {
     if (route === "web_search") {
       const briefing = await createWebBriefing(parsed.data.message);
       const agentResponse = {
-        action: "ask_question" as const,
-        question: `${briefing.summary}\n\nI can use this information if you want to add it to your plans, calendar, or savings goal.`,
+        // Search is an answer, not a guided planning step. Keep the result
+        // self-contained; the user can explicitly ask to save something next.
+        action: "answer_conversation" as const,
+        question: briefing.summary,
         field: null,
         options: [],
         allowFreeText: true,
@@ -471,7 +475,7 @@ agentIntakeRouter.post("/", (request, response, next) => {
         searchResults: briefing.results,
       };
 
-      if (!isAgentDemoMode()) {
+      if (!isAgentDemoMode() && !parsed.data.transient) {
         const authenticatedRequest = request as AuthenticatedRequest;
         try {
           await storeShortLivedConversation(authenticatedRequest.auth.accessToken, authenticatedRequest.auth.userId, [
@@ -500,7 +504,7 @@ agentIntakeRouter.post("/", (request, response, next) => {
       selectedSearchResult,
     });
 
-    if (!isAgentDemoMode() && ![
+    if (!isAgentDemoMode() && !parsed.data.transient && ![
       "propose_one_time_item",
       "propose_recurring_plan",
       "propose_savings_goal",
@@ -527,32 +531,7 @@ agentIntakeRouter.post("/", (request, response, next) => {
       // timed out, or malformed a response without exposing secrets to users.
       console.warn("Agent intake provider failure.", { message });
     }
-    const unavailableConfiguration = message.endsWith("is not configured.") || message.startsWith("AI_PROVIDER must");
-    const noCredits = message.includes("OpenAI request failed with status 429.");
-    const timedOut = message === "OpenRouter request timed out.";
-    const invalidProviderOutput = message === "OpenRouter returned an invalid agent response.";
-    const webSearchConfiguration = [
-      "OPENAI_API_KEY is not configured.",
-      "FIRECRAWL_API_KEY is not configured.",
-      "OPENROUTER_API_KEY is not configured.",
-      "OPENROUTER_MODEL is not configured.",
-    ].includes(message) || message.startsWith("WEB_SEARCH_PROVIDER must");
-    const webSearchNoCredits = message.includes("OpenAI web search failed with status 429.") || message.includes("Firecrawl search failed with status 429.");
-
-    response.status(timedOut ? 504 : unavailableConfiguration || noCredits || webSearchConfiguration || webSearchNoCredits ? 503 : 502).json({
-      message: webSearchNoCredits
-        ? "The web-search provider has no credits remaining. Add credits, then try again."
-        : webSearchConfiguration
-          ? "Web search is not configured yet. Add the selected provider's key to backend/.env, then restart the backend."
-        : noCredits
-        ? "The OpenAI API account has no credits remaining. Add API credits, then try again."
-        : timedOut
-          ? "The AI provider took too long to respond. Please try again."
-          : invalidProviderOutput
-            ? "The selected free AI model returned an invalid reply. Please try again."
-        : unavailableConfiguration
-          ? "The selected AI provider is not configured on the server."
-          : "The agent could not respond right now.",
-    });
+    const failure = classifyAgentFailure(message);
+    response.status(failure.status).json({ message: failure.message });
   }
 });
