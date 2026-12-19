@@ -29,3 +29,7 @@ export async function loginUser({ email, password }: LoginInput) {
     password,
   });
 }
+
+export async function requestPasswordReset(email: string) {
+  return supabase.auth.resetPasswordForEmail(email);
+}

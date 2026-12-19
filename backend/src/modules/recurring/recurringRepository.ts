@@ -77,6 +77,20 @@ export function createRecurringRepository(accessToken: string, userId: string) {
       })), { onConflict: "plan_id,scheduled_for", ignoreDuplicates: true }).select();
     },
 
+    /**
+     * A recurrence-rule edit first marks the old future schedule as
+     * superseded. If a date is also part of the new rule, restore that exact
+     * generated occurrence instead of letting the unique key silently retain
+     * its superseded state. User-cancelled rows are deliberately not touched.
+     */
+    async restoreSupersededOccurrences(planId: string, scheduledFor: string[]) {
+      if (scheduledFor.length === 0) return { data: [], error: null };
+      return client.rpc("restore_superseded_recurring_occurrences", {
+        p_plan_id: planId,
+        p_scheduled_for: scheduledFor,
+      });
+    },
+
     async listOccurrences(planId: string) {
       return client.from("plan_occurrences").select(
         "id, plan_id, scheduled_for, effective_for, amount_override, status, completed_at, calendar_event_id, calendar_sync_status, calendar_sync_error",
@@ -112,8 +126,15 @@ export function createRecurringRepository(accessToken: string, userId: string) {
       });
     },
 
+    async supersedeFutureOccurrences(planId: string, from: string) {
+      // Keep a separate lifecycle state for generated instances replaced by a
+      // recurrence edit. This must not be conflated with a user cancellation.
+      return client.from("plan_occurrences").update({ status: "superseded", calendar_sync_status: "pending_delete" })
+        .eq("plan_id", planId).eq("user_id", userId).in("status", ["scheduled", "due", "deferred"])
+        .gte("effective_for", from);
+    },
+
     async deleteFutureOccurrences(planId: string, from: string) {
-      // Cancel rather than delete so users retain a truthful record of an edit.
       return client.from("plan_occurrences").update({ status: "cancelled", calendar_sync_status: "pending_delete" })
         .eq("plan_id", planId).eq("user_id", userId).in("status", ["scheduled", "due", "deferred"])
         .gte("effective_for", from);

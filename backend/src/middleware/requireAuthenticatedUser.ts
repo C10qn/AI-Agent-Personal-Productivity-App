@@ -22,14 +22,14 @@ export async function requireAuthenticatedUser(
   const accessToken = extractBearerToken(request.header("authorization"));
 
   if (!accessToken) {
-    response.status(401).json({ message: "A Bearer access token is required." });
+    response.status(401).json({ message: "Please sign in to continue." });
     return;
   }
 
   const { data, error } = await createSupabaseClient().auth.getUser(accessToken);
 
   if (error || !data.user) {
-    response.status(401).json({ message: "The access token is invalid or expired." });
+    response.status(401).json({ message: "Your sign-in session has ended. Please sign in again to continue." });
     return;
   }
 

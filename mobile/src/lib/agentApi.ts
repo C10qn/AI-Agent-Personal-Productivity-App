@@ -1,3 +1,6 @@
+import { supabase } from "./supabase";
+import { userErrorMessage } from "../utils/errorMessages";
+
 export type AgentDraft = {
   title: string | null;
   description: string | null;
@@ -170,7 +173,7 @@ export type SavingsGoalContribution = {
   contributed_at: string;
 };
 
-export type ScheduleConflict = {
+type ScheduleConflict = {
   id: string;
   source: "schedule" | "recurring" | "device_calendar";
   title: string;
@@ -183,7 +186,7 @@ export type ScheduleAvailability = {
   suggestions: string[];
 };
 
-export type SavingsGoalSummary = {
+type SavingsGoalSummary = {
   id: string;
   title: string;
   targetAmount: number;
@@ -232,17 +235,17 @@ export type FinancialTransaction = {
   notes: string | null;
 };
 
-export type CalendarSyncResult = {
+type CalendarSyncResult = {
   deviceCalendarEventId: string | null;
   status: "synced" | "failed" | "deleted";
   error: string | null;
 };
 
-export type RecurringCalendarSyncResult = Omit<CalendarSyncResult, "status"> & {
+type RecurringCalendarSyncResult = Omit<CalendarSyncResult, "status"> & {
   status: "synced" | "failed" | "deleted";
 };
 
-export type DeviceCalendarScheduleCandidate = {
+type DeviceCalendarScheduleCandidate = {
   id: string;
   title: string;
   item_type: "task" | "appointment" | "payment";
@@ -255,7 +258,7 @@ export type DeviceCalendarScheduleCandidate = {
   operation: "upsert" | "delete";
 };
 
-export type DeviceCalendarRecurringCandidate = {
+type DeviceCalendarRecurringCandidate = {
   id: string;
   title: string;
   effective_for: string;
@@ -281,20 +284,92 @@ const apiBaseUrl = process.env.EXPO_PUBLIC_API_BASE_URL?.replace(/\/$/, "");
 
 function requireApiBaseUrl() {
   if (!apiBaseUrl) {
-    throw new Error("EXPO_PUBLIC_API_BASE_URL is missing in mobile/.env.");
+    throw new Error("The app cannot connect because its server address is missing. Please contact support.");
   }
   return apiBaseUrl;
 }
 
-async function request(path: string, accessToken: string, body: object, method = "POST") {
+/**
+ * A bearer access token is short-lived. iOS can suspend Expo Go long enough
+ * for a persisted token to expire before Supabase's background refresh runs.
+ * A 401 means the backend deliberately performed no write, so refreshing once
+ * and retrying that exact request is safe for reads and mutations alike.
+ */
+async function authenticatedFetch(path: string, accessToken: string, init: RequestInit) {
+  const send = async (token: string) => {
+    try {
+      return await fetch(`${requireApiBaseUrl()}${path}`, {
+        ...init,
+        headers: {
+          ...init.headers,
+          Authorization: `Bearer ${token}`,
+        },
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      // Preserve cancellation for the mutation handler, which checks whether
+      // an Agent reply was already saved before suggesting another action.
+      if (/failed to fetch|network request failed|networkerror|fetch failed/i.test(message)
+        && !/FetchRequestCanceledException|fetch request has been canceled/i.test(message)) {
+        throw new Error("We couldn’t connect to the server. Check your internet connection and try again.");
+      }
+      throw error;
+    }
+  };
+
+  const firstResponse = await send(accessToken);
+  if (firstResponse.status !== 401) return firstResponse;
+
+  const { data, error } = await supabase.auth.refreshSession();
+  if (error || !data.session) {
+    // A revoked/rotated refresh token cannot recover. Clear only that known
+    // permanent condition so the app returns to the sign-in screen instead
+    // of trapping the user behind a persistent 401 banner while offline.
+    if (/refresh token.*(invalid|expired|not found)|session.*not found/i.test(error?.message ?? "")) {
+      await supabase.auth.signOut({ scope: "local" });
+    }
+    return firstResponse;
+  }
+  return send(data.session.access_token);
+}
+
+type RequestOptions = {
+  timeoutMs?: number;
+  timeoutMessage?: string;
+};
+
+/**
+ * A mobile connection can disappear after the server has accepted an agent
+ * request. Keep that state distinguishable from an ordinary rejected action:
+ * callers can safely reload the saved conversation instead of encouraging a
+ * duplicate submission.
+ */
+export class AgentRequestInterruptedError extends Error {
+  constructor() {
+    super("We lost the connection while waiting for your reply. Checking whether it was saved…");
+    this.name = "AgentRequestInterruptedError";
+  }
+}
+
+// Writes can wait behind a short native-calendar reconciliation. Keep their
+// timeout comfortably above that bounded queue rather than failing a durable
+// save halfway through its response.
+const DEFAULT_MUTATION_TIMEOUT_MS = 120_000;
+const AGENT_RESPONSE_TIMEOUT_MS = 135_000;
+
+async function request(path: string, accessToken: string, body: object, method = "POST", options: RequestOptions = {}) {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 60_000);
+  const timeoutMs = options.timeoutMs ?? DEFAULT_MUTATION_TIMEOUT_MS;
+  let timedOut = false;
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
 
   try {
-    const response = await fetch(`${requireApiBaseUrl()}${path}`, {
+    const response = await authenticatedFetch(path, accessToken, {
       method,
       headers: {
-        Authorization: `Bearer ${accessToken}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify(body),
@@ -304,13 +379,20 @@ async function request(path: string, accessToken: string, body: object, method =
     const responseText = await response.text();
     const payload = (responseText ? JSON.parse(responseText) : {}) as Record<string, unknown>;
     if (!response.ok) {
-      throw new Error(typeof payload.message === "string" ? payload.message : "Request failed.");
+      throw new Error(userErrorMessage(payload.message));
     }
 
     return payload;
   } catch (error) {
-    if (error instanceof Error && error.name === "AbortError") {
-      throw new Error("The agent took too long to respond. Please try again.");
+    const message = error instanceof Error ? error.message : "";
+    const wasCancelled = timedOut
+      || error instanceof Error && error.name === "AbortError"
+      || /FetchRequestCanceledException|fetch request has been canceled/i.test(message);
+    if (wasCancelled && path === "/api/v1/agent/orchestrate") {
+      throw new AgentRequestInterruptedError();
+    }
+    if (wasCancelled) {
+      throw new Error(options.timeoutMessage ?? "The server is taking longer than usual. Check whether your change was saved before trying again.");
     }
 
     throw error;
@@ -320,13 +402,11 @@ async function request(path: string, accessToken: string, body: object, method =
 }
 
 export async function loadConversationMessages(accessToken: string) {
-  const response = await fetch(`${requireApiBaseUrl()}/api/v1/agent/messages`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
+  const response = await authenticatedFetch("/api/v1/agent/messages", accessToken, {});
   const payload = (await response.json()) as { messages?: ConversationMessage[]; message?: string };
 
   if (!response.ok) {
-    throw new Error(payload.message ?? "Conversation history could not be loaded.");
+    throw new Error(userErrorMessage(payload.message, "We couldn’t load your messages. Reopen Agent to try again."));
   }
 
   return payload.messages ?? [];
@@ -345,13 +425,11 @@ export async function updateUserProfile(accessToken: string, input: Partial<Omit
 }
 
 export async function loadDashboard(accessToken: string) {
-  const response = await fetch(`${requireApiBaseUrl()}/api/v1/dashboard`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
+  const response = await authenticatedFetch("/api/v1/dashboard", accessToken, {});
   const payload = (await response.json()) as Partial<DashboardData> & { message?: string };
 
   if (!response.ok) {
-    throw new Error(payload.message ?? "Dashboard could not be loaded.");
+    throw new Error(userErrorMessage(payload.message, "We couldn’t load today’s plan. Reopen Today to try again."));
   }
 
   return {
@@ -444,11 +522,9 @@ export async function importDeviceCalendarEvents(accessToken: string, events: Im
 }
 
 async function readRequest<T>(path: string, accessToken: string) {
-  const response = await fetch(`${requireApiBaseUrl()}${path}`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
+  const response = await authenticatedFetch(path, accessToken, {});
   const payload = (await response.json()) as T & { message?: string };
-  if (!response.ok) throw new Error(payload.message ?? "Request failed.");
+  if (!response.ok) throw new Error(userErrorMessage(payload.message, "We couldn’t load your information. Reopen the page to try again."));
   return payload;
 }
 
@@ -511,10 +587,6 @@ export async function updateFinancialTransaction(accessToken: string, transactio
   return request(`/api/v1/financial-transactions/${transactionId}`, accessToken, input, "PATCH");
 }
 
-export async function deleteFinancialTransaction(accessToken: string, transactionId: string) {
-  return request(`/api/v1/financial-transactions/${transactionId}`, accessToken, {}, "DELETE");
-}
-
 export async function updateSavingsGoal(accessToken: string, goalId: string, input: Partial<{
   title: string;
   targetAmount: number;
@@ -544,10 +616,16 @@ export async function loadSavingsGoalContributions(accessToken: string, goalId: 
 }
 
 export type CoachMode = "plan" | "finance" | "goals" | "end_of_day";
-export type CoachHistoryTurn = { role: "user" | "agent"; content: string };
+type CoachHistoryTurn = { role: "user" | "agent"; content: string };
 
 export async function askAgent(accessToken: string, message: string, draft: AgentDraft, oneTimeDraft: OneTimeItemDraft, savingsGoalDraft: SavingsGoalDraft, financialTransactionDraft: FinancialTransactionDraft, transient = false, coachMode?: CoachMode, coachHistory: CoachHistoryTurn[] = []) {
-  const payload = await request("/api/v1/agent/orchestrate", accessToken, { message, transient, ...(coachMode ? { coachMode } : {}), ...(transient ? { coachHistory } : {}) }) as {
+  const payload = await request(
+    "/api/v1/agent/orchestrate",
+    accessToken,
+    { message, transient, ...(coachMode ? { coachMode } : {}), ...(transient ? { coachHistory } : {}) },
+    "POST",
+    { timeoutMs: AGENT_RESPONSE_TIMEOUT_MS, timeoutMessage: "The agent took too long to respond. Please try again." },
+  ) as {
     message?: string;
     action?: "ask_question" | "answer_conversation";
     options?: Array<{ label: string; value: string }>;
@@ -585,25 +663,10 @@ export async function confirmRecurringPlan(accessToken: string, draft: AgentDraf
   });
 }
 
-export async function confirmOccurrenceDeferral(accessToken: string, occurrenceId: string, deferDays: number) {
-  return request("/api/v1/agent/confirmations/defer-occurrence", accessToken, {
-    confirmed: true,
-    occurrenceId,
-    deferDays,
-  });
-}
-
 export async function confirmOneTimeItem(accessToken: string, oneTimeDraft: OneTimeItemDraft) {
   return request("/api/v1/agent/confirmations/one-time-item", accessToken, {
     confirmed: true,
     draft: oneTimeDraft,
-  });
-}
-
-export async function confirmSavingsGoal(accessToken: string, savingsGoalDraft: SavingsGoalDraft) {
-  return request("/api/v1/agent/confirmations/savings-goal", accessToken, {
-    confirmed: true,
-    draft: savingsGoalDraft,
   });
 }
 
@@ -617,13 +680,4 @@ export async function rescheduleDashboardReminder(
   scheduledAt: string,
 ) {
   return request(`/api/v1/reminders/${reminder.source}/${reminder.id}/reschedule`, accessToken, { scheduledAt });
-}
-
-export async function deferDashboardReminder(
-  accessToken: string,
-  source: "recurring" | "single",
-  id: string,
-  deferDays: number,
-) {
-  return request(`/api/v1/reminders/${source}/${id}/defer`, accessToken, { deferDays });
 }

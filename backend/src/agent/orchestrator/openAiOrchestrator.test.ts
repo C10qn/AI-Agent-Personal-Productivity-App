@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { appendToolExchange, coachReadOnlyActionMessage, extractFunctionCalls, extractOutputText, formatAgendaAnswer, formatCoachAgendaBriefing, formatCoachFinanceBriefing, inferImmediateExpense, isDirectAgendaRequest, localSearchQuery, malaysiaNowContext, needsConversationContext, personalContextAnswer, savedScheduleMessage, shouldAbandonPendingAction, shouldUseDirectWebSearch } from "./openAiOrchestrator.js";
+import { appendToolExchange, coachReadOnlyActionMessage, extractFunctionCalls, extractOutputText, formatAgendaAnswer, formatCoachAgendaBriefing, formatCoachFinanceBriefing, formatUnambiguousAgendaEndTimeAnswer, inferImmediateExpense, isDirectAgendaRequest, localSearchQuery, malaysiaNowContext, needsConversationContext, personalContextAnswer, recentScheduleMoveTime, savedScheduleMessage, shouldAbandonPendingAction, shouldUseDirectWebSearch } from "./openAiOrchestrator.js";
 import { openAiFunctionTools } from "./openAiFunctionTools.js";
 import { pendingDeleteActionSchema } from "./pendingActionStore.js";
 import { agendaWindowForMessage, selectSqlRagTools } from "./sqlRagContext.js";
@@ -78,6 +78,32 @@ describe("OpenAI agent orchestrator boundaries", () => {
       .toContain("Lunch");
   });
 
+  it("answers an end-time follow-up only when the verified agenda has one timed item", () => {
+    expect(formatUnambiguousAgendaEndTimeAnswer({
+      items: [
+        { title: "Submit report", allDay: true },
+        { title: "Exercise", effectiveFor: "2026-12-07T09:00:00.000Z", durationMinutes: 60 },
+      ],
+    })).toBe("Exercise ends at 6:00 pm today.");
+    expect(formatUnambiguousAgendaEndTimeAnswer({
+      items: [
+        { title: "Class", effectiveFor: "2026-12-07T03:00:00.000Z", durationMinutes: 60 },
+        { title: "Exercise", effectiveFor: "2026-12-07T09:00:00.000Z", durationMinutes: 60 },
+      ],
+    })).toBeNull();
+  });
+
+  it("preserves the latest saved item's Malaysia-local date for an unambiguous move follow-up", () => {
+    const item = {
+      id: "da5ca76b-8c5a-4c0f-b506-825c4b74aeaf",
+      title: "Context QA session",
+      scheduledAt: "2026-12-08T07:00:00.000Z",
+      reminderOffsets: [],
+    };
+    expect(recentScheduleMoveTime("Move it to 4 pm.", item)).toBe("2026-12-08T16:00:00+08:00");
+    expect(recentScheduleMoveTime("Move it to tomorrow at 4 pm.", item)).toBeNull();
+  });
+
   it("builds a Plan Coach briefing from the verified agenda without a model call", () => {
     expect(formatCoachAgendaBriefing("plan", {
       items: [{ title: "Database Systems quiz" }, { title: "Submit Capstone Chapter 4" }],
@@ -106,6 +132,14 @@ describe("OpenAI agent orchestrator boundaries", () => {
     ]);
     expect(message).toContain("cannot create");
     expect(message).toContain("Agent tab");
+  });
+
+  it("does not let an earlier Coach write request block a later agenda question", () => {
+    const message = coachReadOnlyActionMessage("What is my next event, and at what time?", [
+      { role: "user", content: "Create an activity for me." },
+      { role: "agent", content: "Coach cannot create activities." },
+    ]);
+    expect(message).toBeNull();
   });
 
   it("loads recurring plans before handling a class cancellation", () => {
@@ -164,7 +198,7 @@ describe("OpenAI agent orchestrator boundaries", () => {
   it("uses a saved broad area for near-me searches and never invents one", () => {
     expect(localSearchQuery("What restaurants are near me?", {
       city: "Kuala Lumpur", stateRegion: "Kuala Lumpur", country: "Malaysia",
-    })).toBe("What restaurants are near Setapak, Kuala Lumpur, Malaysia?");
+    })).toBe("What restaurants are near Kuala Lumpur, Malaysia?");
     expect(localSearchQuery("What restaurants are near me?", {
       city: null, stateRegion: "Kuala Lumpur", country: "Malaysia",
     })).toBeNull();

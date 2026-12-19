@@ -44,11 +44,6 @@ export function formatDate(value: string | null) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString("en-MY", { day: "numeric", month: "short", year: "numeric" });
 }
 
-export function greetingForNow() {
-  const hour = new Date().getHours();
-  return hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
-}
-
 export function repeatLabel(frequency: RecurringPlan["frequency"]) {
   return frequency === "daily" ? "Every day" : frequency === "weekly" ? "Every week" : frequency === "monthly" ? "Every month" : frequency === "yearly" ? "Every year" : "Custom repeat";
 }

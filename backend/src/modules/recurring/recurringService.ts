@@ -58,9 +58,13 @@ export function createRecurringService(repository: RecurringRepository) {
     return data as Record<string, unknown>;
   }
 
-  async function materialize(plan: Record<string, unknown>, now = new Date()) {
+  async function materialize(plan: Record<string, unknown>, now = new Date(), restoreSuperseded = false) {
     const planInput = databasePlanToInput(plan);
     const occurrenceDates = buildRecurringOccurrences(planInput, now);
+    if (restoreSuperseded) {
+      const restored = await repository.restoreSupersededOccurrences(String(plan.id), occurrenceDates);
+      if (restored.error) throw databaseFailure("superseded occurrence restoration", restored.error);
+    }
     const { error } = await repository.insertOccurrences(String(plan.id), occurrenceDates);
     if (error) throw databaseFailure("recurring occurrence creation", error);
     return occurrenceDates.length;
@@ -93,10 +97,10 @@ export function createRecurringService(repository: RecurringRepository) {
 
       const recurrenceChanged = hasRecurrenceRuleChanged(currentInput, merged);
       if (recurrenceChanged) {
-        const cancelled = await repository.deleteFutureOccurrences(id, now.toISOString());
-        if (cancelled.error) throw databaseFailure("future occurrence update", cancelled.error);
+        const superseded = await repository.supersedeFutureOccurrences(id, now.toISOString());
+        if (superseded.error) throw databaseFailure("future occurrence update", superseded.error);
       }
-      const occurrences = await materialize(data as Record<string, unknown>, now);
+      const occurrences = await materialize(data as Record<string, unknown>, now, recurrenceChanged);
       const sync = await repository.markPlanOccurrencesForCalendarUpdate(id, now.toISOString());
       if (sync.error) throw databaseFailure("calendar sync update", sync.error);
       return { plan: data, occurrenceCount: occurrences };
@@ -223,7 +227,11 @@ export function createRecurringService(repository: RecurringRepository) {
       for (const occurrence of occurrences.data ?? []) {
         const plan = plansById.get(occurrence.plan_id);
         if (!plan) continue;
-        const shouldDelete = plan.status !== "active" || occurrence.status === "cancelled" || occurrence.status === "completed" || occurrence.status === "paid";
+        const shouldDelete = plan.status !== "active"
+          || occurrence.status === "cancelled"
+          || occurrence.status === "superseded"
+          || occurrence.status === "completed"
+          || occurrence.status === "paid";
         if (shouldDelete) {
           if (occurrence.calendar_event_id) candidates.push({
             ...occurrence,

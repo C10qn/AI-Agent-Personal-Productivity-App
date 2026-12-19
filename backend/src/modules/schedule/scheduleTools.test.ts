@@ -5,7 +5,7 @@ import { assertFutureScheduleTime, createScheduleItemTool, getTodayAgendaTool, r
 describe("schedule agent tools", () => {
   it("exposes only validated tools with user-facing descriptions", () => {
     expect(getTodayAgendaTool.name).toBe("get_today_agenda");
-    expect(getTodayAgendaTool.description).toContain("readOnly");
+    expect(getTodayAgendaTool.description).toContain("Read-only");
     expect(createScheduleItemTool.inputSchema.safeParse({
       title: "Database Systems", itemType: "appointment", scheduledAt: "2026-10-13T10:00:00+08:00",
     }).success).toBe(true);

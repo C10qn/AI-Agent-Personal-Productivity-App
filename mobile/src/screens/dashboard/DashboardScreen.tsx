@@ -1,10 +1,10 @@
-import { useRef, useState } from "react";
-import { ActivityIndicator, Animated, Easing, type LayoutChangeEvent, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useState } from "react";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { AgendaChecklistItem } from "../../features/activities/components/AgendaChecklistItem";
 import type { DashboardData, DashboardReminder, FinanceSummary, RoutineProgress } from "../../lib/agentApi";
 import { useTheme } from "../../theme/ThemeProvider";
-import { motion } from "../../theme/motion";
+import { animateLayoutChange, motion } from "../../theme/motion";
 import { radius, spacing } from "../../theme/tokens";
 import { useReduceMotion } from "../../theme/useReduceMotion";
 
@@ -39,44 +39,26 @@ function AttentionCard({ reminders, completingId, onComplete, onMove }: { remind
 function AttentionRow({ task, busy, onComplete, onMove }: { task: DashboardReminder; busy: boolean; onComplete: (reminder: DashboardReminder) => Promise<boolean>; onMove: (reminder: DashboardReminder) => Promise<boolean> }) {
   const { colors } = useTheme();
   const reduceMotion = useReduceMotion();
-  const visualProgress = useRef(new Animated.Value(0)).current;
-  const collapseProgress = useRef(new Animated.Value(0)).current;
-  const measuredHeight = useRef(0);
   const [action, setAction] = useState<"move" | "complete" | null>(null);
   const [dismissed, setDismissed] = useState(false);
   const working = busy || action !== null;
 
-  const animateExit = () => new Promise<void>((resolve) => {
-    if (reduceMotion) {
-      visualProgress.setValue(1);
-      collapseProgress.setValue(1);
-      resolve();
-      return;
-    }
-    Animated.parallel([
-      Animated.timing(visualProgress, { duration: motion.relaxed, easing: Easing.inOut(Easing.cubic), toValue: 1, useNativeDriver: true }),
-      Animated.timing(collapseProgress, { duration: motion.relaxed, easing: Easing.inOut(Easing.cubic), toValue: 1, useNativeDriver: false }),
-    ]).start(() => resolve());
-  });
   const run = async (nextAction: "move" | "complete") => {
     if (working) return;
     setAction(nextAction);
     const succeeded = nextAction === "move" ? await onMove(task) : await onComplete(task);
     if (!succeeded) { setAction(null); return; }
-    await animateExit();
+    animateLayoutChange(reduceMotion, motion.relaxed);
     setDismissed(true);
-  };
-  const rememberHeight = (event: LayoutChangeEvent) => {
-    if (action === null) measuredHeight.current = event.nativeEvent.layout.height;
   };
 
   if (dismissed) return null;
 
-  return <Animated.View onLayout={rememberHeight} style={[styles.attentionRow, action !== null && measuredHeight.current > 0 ? { height: collapseProgress.interpolate({ inputRange: [0, 1], outputRange: [measuredHeight.current, 0] }) } : null, { borderTopColor: colors.border, opacity: visualProgress.interpolate({ inputRange: [0, 0.25, 1], outputRange: [1, 1, 0] }), transform: [{ translateX: visualProgress.interpolate({ inputRange: [0, 1], outputRange: [0, 4] }) }] }]}>
+  return <View style={[styles.attentionRow, { borderTopColor: colors.border }]}>
     <Text numberOfLines={2} style={[styles.attentionTask, { color: colors.text }]}>{task.title}</Text>
     <Pressable accessibilityLabel={action === "move" ? `Moving ${task.title} to today` : `Move ${task.title} to today`} accessibilityState={{ busy: action === "move", disabled: working }} disabled={working} onPress={() => void run("move")} style={({ pressed }) => [styles.outlineAction, { backgroundColor: pressed ? colors.surfacePressed : "transparent" }, working && styles.actionDisabled]}>{action === "move" ? <ActivityIndicator color={colors.primary} size="small" /> : <Text style={[styles.outlineActionText, { color: colors.primary }]}>Move to today</Text>}</Pressable>
     <Pressable accessibilityLabel={action === "complete" ? `Finishing ${task.title}` : `Complete ${task.title}`} accessibilityState={{ busy: action === "complete", disabled: working }} disabled={working} onPress={() => void run("complete")} style={({ pressed }) => [styles.completeAction, { backgroundColor: pressed ? colors.primaryPressed : colors.primary }, working && styles.actionDisabled]}>{action === "complete" ? <ActivityIndicator color={colors.textInverse} size="small" /> : <Text style={[styles.completeActionText, { color: colors.textInverse }]}>Done</Text>}</Pressable>
-  </Animated.View>;
+  </View>;
 }
 function MoneyPulse({ finance, onViewMoney, onReviewMoney }: { finance: FinanceSummary | null; onViewMoney: () => void; onReviewMoney: () => void }) { const { colors } = useTheme(); if (!finance) return null; const total = finance.month.totalsByCurrency[0]; const available = finance.allocation?.byCurrency[0]?.freeToUse ?? finance.profile?.availableBalance; return <View style={[styles.money, { backgroundColor: colors.surface, borderColor: colors.border }]}><View style={styles.sectionHeader}><Text style={[styles.sectionTitle, { color: colors.text }]}>Money</Text><Pressable accessibilityLabel="View money" onPress={onViewMoney}><Text style={[styles.link, { color: colors.primary }]}>Open</Text></Pressable></View><View style={styles.metrics}>{available !== undefined ? <Metric label="Available" value={available.toLocaleString()} /> : null}{total ? <Metric label="Spent" value={total.expenses.toLocaleString()} /> : null}</View><Pressable accessibilityLabel="Review money with Coach" onPress={onReviewMoney} style={({ pressed }) => [styles.moneyAction, { backgroundColor: pressed ? colors.surfacePressed : colors.primarySoft }]}><Text style={[styles.moneyActionText, { color: colors.primary }]}>Review with Coach</Text></Pressable></View>; }
 function Metric({ label, value }: { label: string; value: string }) { const { colors } = useTheme(); return <View style={[styles.metric, { backgroundColor: colors.surfaceMuted }]}><Text style={[styles.metricLabel, { color: colors.textMuted }]}>{label}</Text><Text style={[styles.metricValue, { color: colors.text }]}>{value}</Text></View>; }

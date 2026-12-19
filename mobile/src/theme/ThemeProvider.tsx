@@ -4,7 +4,7 @@ import { useColorScheme } from "react-native";
 
 import { darkColors, lightColors, type ThemeColors } from "./tokens";
 
-export type ThemeMode = "light" | "dark";
+type ThemeMode = "light" | "dark";
 
 type ThemeContextValue = {
   colors: ThemeColors;

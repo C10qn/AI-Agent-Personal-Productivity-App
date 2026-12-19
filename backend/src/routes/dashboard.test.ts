@@ -5,6 +5,7 @@ import {
   isReminderAfterMalaysiaDay,
   isReminderOnMalaysiaDay,
   malaysiaTodayWindow,
+  summarizeRoutineProgress,
 } from "./dashboard.js";
 
 describe("Malaysia dashboard day window", () => {
@@ -36,5 +37,20 @@ describe("Malaysia dashboard day window", () => {
   it("only considers an all-day item overdue after its Malaysia date", () => {
     expect(isAllDayItemOverdue("2026-11-07T16:00:00+00:00", "2026-11-07")).toBe(false);
     expect(isAllDayItemOverdue("2026-11-06T16:00:00+00:00", "2026-11-08")).toBe(true);
+  });
+
+  it("excludes superseded occurrences after a recurrence-rule edit", () => {
+    const progress = summarizeRoutineProgress(
+      [{ id: "routine", title: "Tess", plan_type: "activity", status: "active" }],
+      [
+        { plan_id: "routine", effective_for: "2026-12-03T18:30:00.000Z", status: "superseded" },
+        { plan_id: "routine", effective_for: "2026-12-04T18:30:00.000Z", status: "superseded" },
+        { plan_id: "routine", effective_for: "2026-12-10T18:30:00.000Z", status: "scheduled" },
+      ],
+      "2026-11-30T16:00:00.000Z",
+      "2026-12-31T16:00:00.000Z",
+    );
+
+    expect(progress).toEqual([{ planId: "routine", title: "Tess", completed: 0, scheduled: 1 }]);
   });
 });

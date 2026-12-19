@@ -23,7 +23,7 @@ function serviceFor(context: ToolExecutionContext) {
 
 export const getTodayAgendaTool: AgentTool<unknown, unknown> = {
   name: "get_today_agenda",
-  description: "Retrieve the signed-in user's actionable agenda for a date range: unfinished one-time items, active recurring occurrences, and imported device-calendar events. Recurring entries include both their occurrence ID and plan ID.",
+  description: "Read-only retrieval of the signed-in user's actionable agenda for a date range: unfinished one-time items, active recurring occurrences, and imported device-calendar events. Recurring entries include both their occurrence ID and plan ID.",
   inputSchema: agendaRangeSchema,
   outputSchema: z.object({ items: z.array(z.unknown()) }),
   async execute(context, input) {

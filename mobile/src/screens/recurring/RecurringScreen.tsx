@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
+import { EdgeSwipeBack } from "../../components/layout/EdgeSwipeBack";
 import type { RecurringPlan } from "../../lib/agentApi";
 import { useTheme } from "../../theme/ThemeProvider";
 import { animateLayoutChange } from "../../theme/motion";
@@ -18,12 +19,12 @@ export function RecurringScreen({ plans, error, onCreate, onEdit, onPauseResume,
   const active = plans.filter((plan) => plan.status === "active");
   const paused = plans.filter((plan) => plan.status === "paused");
   const run = async (plan: RecurringPlan, action: () => Promise<boolean>) => { setBusyPlanId(plan.id); const changed = await action(); if (changed) setOpenPlanId(null); setBusyPlanId(null); };
-  return <ScrollView style={[styles.scroll, { backgroundColor: colors.background }]} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+  return <EdgeSwipeBack onBack={onBack}><ScrollView style={[styles.scroll, { backgroundColor: colors.background }]} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
     <Pressable accessibilityLabel="Back to Plan" onPress={onBack} style={({ pressed }) => [styles.backButton, pressed && { backgroundColor: colors.surfacePressed }]}><Text style={[styles.backText, { color: colors.primary }]}>‹ Plan</Text></Pressable>
     <View style={styles.header}><Text style={[styles.description, { color: colors.textMuted }]}>Routines repeat automatically and appear in your daily plan</Text><Pressable accessibilityLabel="Add routine" onPress={onCreate} style={({ pressed }) => [styles.addButton, { backgroundColor: pressed ? colors.primaryPressed : colors.primary }]}><Text style={[styles.addText, { color: colors.textInverse }]}>Add routine</Text></Pressable></View>
     {error ? <Text style={[styles.error, { backgroundColor: colors.dangerSoft, color: colors.danger }]}>{error}</Text> : null}
     {!error && active.length === 0 && paused.length === 0 ? <EmptyState onCreate={onCreate} /> : <><PlanGroup title="Active" plans={active} busyPlanId={busyPlanId} openPlanId={openPlanId} onOpen={(id) => setOpenPlanId((current) => current === id ? null : id)} onEdit={onEdit} onPauseResume={(plan) => void run(plan, () => onPauseResume(plan))} onDelete={(plan) => void run(plan, () => onDelete(plan))} />{paused.length > 0 ? <PlanGroup title="Paused" plans={paused} busyPlanId={busyPlanId} openPlanId={openPlanId} onOpen={(id) => setOpenPlanId((current) => current === id ? null : id)} onEdit={onEdit} onPauseResume={(plan) => void run(plan, () => onPauseResume(plan))} onDelete={(plan) => void run(plan, () => onDelete(plan))} /> : null}</>}
-  </ScrollView>;
+  </ScrollView></EdgeSwipeBack>;
 }
 
 function PlanGroup({ title, plans, busyPlanId, openPlanId, onOpen, onEdit, onPauseResume, onDelete }: { title: string; plans: RecurringPlan[]; busyPlanId: string | null; openPlanId: string | null; onOpen: (id: string) => void; onEdit: (plan: RecurringPlan) => void; onPauseResume: (plan: RecurringPlan) => void; onDelete: (plan: RecurringPlan) => void }) { const { colors } = useTheme(); if (plans.length === 0) return null; return <View style={styles.group}><Text style={[styles.sectionTitle, { color: colors.textMuted }]}>{title}</Text>{plans.map((plan) => <RoutineCard key={plan.id} plan={plan} busy={busyPlanId === plan.id} open={openPlanId === plan.id} onOpen={() => onOpen(plan.id)} onEdit={() => onEdit(plan)} onPauseResume={() => onPauseResume(plan)} onDelete={() => onDelete(plan)} />)}</View>; }

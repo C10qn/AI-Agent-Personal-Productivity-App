@@ -71,7 +71,6 @@ function ScheduleItem({ item, plan, expanded, onToggle, onEdit, onDelete, onMark
   const { colors } = useTheme();
   const id = `${item.source}-${item.id}`;
   const completed = item.status === "completed" || item.status === "paid";
-  const paid = item.status === "paid";
   const payment = item.planType === "payment";
   const importedFromDeviceCalendar = item.source === "device_calendar";
   const [confirmingDelete, setConfirmingDelete] = useState(false);

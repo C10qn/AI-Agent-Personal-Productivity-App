@@ -2,7 +2,7 @@ import { createDefaultToolRegistry } from "../tools/defaultToolRegistry.js";
 import type { ToolExecutionContext } from "../tools/toolTypes.js";
 import { trace, type ActionTraceEvent } from "../trace/actionTrace.js";
 import { openAiFunctionTools } from "./openAiFunctionTools.js";
-import { completePendingScheduleAction, guidedFollowUpSchema, loadPendingAction, loadRecentScheduleAction, pendingDeleteActionSchema, resolvePendingAction, savePendingAction } from "./pendingActionStore.js";
+import { completePendingScheduleAction, guidedFollowUpSchema, loadPendingAction, loadRecentScheduleAction, pendingDeleteActionSchema, rememberRecentScheduleAction, resolvePendingAction, savePendingAction } from "./pendingActionStore.js";
 import { malaysiaDayWindow, retrieveSqlRagContext } from "./sqlRagContext.js";
 import type { WebSearchResult, WebSource } from "../../lib/webSearch.js";
 import { isExplicitWebSearchRequest } from "../../lib/agentRouter.js";
@@ -138,14 +138,24 @@ export function formatCoachFinanceBriefing(mode: Extract<CoachMode, "finance" | 
 }
 
 /**
- * Focused Coach is deliberately advisory. Detect a requested saved action
- * from the complete temporary transcript before the generic agent sees words
- * such as "cost" or "price" and incorrectly launches a web search.
+ * Focused Coach is deliberately advisory. A saved action may be explicit in
+ * the current turn ("create a goal") or implicit in a detail-only follow-up
+ * ("MYR 4,000 in two years"). History is used only for that latter case; it
+ * must never turn an unrelated later question into a write request.
  */
 export function coachReadOnlyActionMessage(message: string, history: CoachHistoryTurn[] = []) {
-  const context = [...history.map((turn) => turn.content), message].join(" ").toLowerCase();
-  const asksToSave = /\b(?:create|add|save|record|schedule|remind|cancel|delete|edit|change|update|move|pay|complete)\b/.test(context);
-  if (!asksToSave) return null;
+  const current = message.toLowerCase();
+  const actionPattern = /\b(?:create|add|save|record|schedule|remind|cancel|delete|edit|change|update|move|pay|complete)\b/;
+  const asksToSave = actionPattern.test(current);
+  const latestUserRequest = [...history].reverse().find((turn) => turn.role === "user")?.content.toLowerCase() ?? "";
+  const isQuestion = /\?|\b(?:what|when|where|who|which|why|how|can|could|do|does|is|are|show|tell|list)\b/.test(current);
+  const looksLikeActionDetail = /\b(?:myr|rm|usd|eur|gbp|\d+|within|by|deadline|target|cost|budget|monthly|per month)\b/.test(current);
+  const continuesSavedAction = !isQuestion && looksLikeActionDetail && actionPattern.test(latestUserRequest);
+  if (!asksToSave && !continuesSavedAction) return null;
+
+  // Use only the current request plus the immediately preceding user request
+  // to resolve pronouns such as "change it". Older turns are not intent.
+  const context = `${latestUserRequest} ${current}`;
   if (/\b(?:goal|saving|save for|laptop)\b/.test(context)) {
     return "Coach can help you plan a savings goal, but it cannot create or change one. Open the Agent tab and ask to create the goal, or go to Money and add it manually under Savings goals.";
   }
@@ -214,6 +224,40 @@ export function formatAgendaAnswer(data: unknown) {
   return `Your agenda for today:\n${lines.join("\n")}`;
 }
 
+function isUnambiguousAgendaEndTimeQuestion(message: string) {
+  const normalized = message.trim().toLowerCase().replace(/[?!.,]+$/g, "");
+  return /^(?:what\s+time\s+does\s+(?:it|that)\s+(?:end|finish)|when\s+does\s+(?:it|that)\s+(?:end|finish))$/.test(normalized);
+}
+
+/**
+ * Resolve only the narrow follow-up that can be answered without guessing a
+ * referent. This avoids sending an already-known one-item agenda back through
+ * the model just to ask the user which item they meant. Ambiguous agendas keep
+ * the normal conversational path and ask for a choice.
+ */
+export function formatUnambiguousAgendaEndTimeAnswer(data: unknown) {
+  const items = isRecord(data) && Array.isArray(data.items) ? data.items as AgendaAnswerItem[] : [];
+  const timedItems = items.filter((item) => (
+    item.allDay !== true
+    && typeof item.title === "string"
+    && typeof item.effectiveFor === "string"
+    && typeof item.durationMinutes === "number"
+    && item.durationMinutes > 0
+  ));
+  if (timedItems.length !== 1) return null;
+
+  const item = timedItems[0];
+  const startsAt = new Date(item.effectiveFor as string);
+  if (Number.isNaN(startsAt.getTime())) return null;
+  const endsAt = new Date(startsAt.getTime() + (item.durationMinutes as number) * 60_000);
+  const time = new Intl.DateTimeFormat("en-MY", {
+    timeZone: "Asia/Kuala_Lumpur",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(endsAt);
+  return `${item.title} ends at ${time} today.`;
+}
+
 /** A transcript read is useful only when the latest message cannot stand on
  * its own. Avoiding it for ordinary requests keeps the common path fast. */
 export function needsConversationContext(message: string) {
@@ -240,9 +284,11 @@ function isNearMeSearch(message: string) {
  * read nor persisted by the agent. */
 export function localSearchQuery(message: string, profile: LocalSearchProfile) {
   if (!isNearMeSearch(message) || !profile.city?.trim()) return null;
-  const area = [profile.city, profile.stateRegion, profile.country]
-    .filter((part): part is string => Boolean(part?.trim()))
-    .join(", ");
+  const area = [...new Map(
+    [profile.city, profile.stateRegion, profile.country]
+      .filter((part): part is string => Boolean(part?.trim()))
+      .map((part) => [part.trim().toLocaleLowerCase(), part.trim()]),
+  ).values()].join(", ");
   return message.replace(/\b(?:near\s+me|nearby|around\s+me|close\s+to\s+me)\b/i, `near ${area}`);
 }
 
@@ -283,6 +329,38 @@ export function savedScheduleMessage(item: { title: string; scheduled_at: string
     timeZone: "Asia/Kuala_Lumpur", weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit",
   }).format(date);
   return `Saved ${item.title} for ${when}.`;
+}
+
+type RecentSavedScheduleItem = { id: string; title: string; scheduledAt: string; reminderOffsets: number[] };
+
+/** Recognise a narrow, safe pronoun update to the latest agent-created item.
+ * Date words deliberately fall through to the model, because changing both a
+ * date and a time needs richer intent resolution. */
+export function recentScheduleMoveTime(message: string, item: RecentSavedScheduleItem) {
+  const match = message.trim().match(/^(?:please\s+)?(?:move|reschedule|change)\s+(?:it|that|this)\s+(?:to|at)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)\.?$/i);
+  if (!match) return null;
+  const hour12 = Number(match[1]);
+  const minute = match[2] === undefined ? 0 : Number(match[2]);
+  const meridiem = match[3].toLowerCase();
+  if (hour12 < 1 || hour12 > 12 || minute > 59) return null;
+  const hour24 = (hour12 % 12) + (meridiem === "pm" ? 12 : 0);
+  const dateParts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kuala_Lumpur", year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(new Date(item.scheduledAt));
+  const part = (type: Intl.DateTimeFormatPartTypes) => dateParts.find((value) => value.type === type)?.value;
+  const year = part("year");
+  const month = part("month");
+  const day = part("day");
+  if (!year || !month || !day) return null;
+  return `${year}-${month}-${day}T${String(hour24).padStart(2, "0")}:${String(minute).padStart(2, "0")}:00+08:00`;
+}
+
+function rescheduledScheduleMessage(item: { title: string; scheduled_at: string; all_day: boolean }) {
+  const date = new Date(item.scheduled_at);
+  const when = new Intl.DateTimeFormat("en-MY", {
+    timeZone: "Asia/Kuala_Lumpur", weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit",
+  }).format(date);
+  return `Rescheduled ${item.title} to ${when}.`;
 }
 
 export function extractFunctionCalls(payload: ResponsesPayload): ResponseFunctionCall[] {
@@ -533,6 +611,31 @@ export async function runOpenAiOrchestrator(
     };
   }
 
+  const recentMoveAt = !pendingAction && recentScheduleAction
+    ? recentScheduleMoveTime(message, recentScheduleAction.item)
+    : null;
+  if (recentMoveAt && recentScheduleAction) {
+    const result = await registry.execute("reschedule_schedule_item", {
+      itemId: recentScheduleAction.item.id,
+      scheduledAt: recentMoveAt,
+    }, executionContext);
+    const item = isRecord(result.data) && isSavedScheduleItem(result.data.item) ? result.data.item : null;
+    if (!item) throw new Error("The rescheduled item could not be read.");
+    await rememberRecentScheduleAction(executionContext.accessToken, executionContext.userId, {
+      id: item.id,
+      title: item.title,
+      scheduledAt: item.scheduled_at,
+      reminderOffsets: item.reminder_offsets,
+    });
+    return {
+      message: rescheduledScheduleMessage(item),
+      action: "answer_conversation",
+      options: [],
+      trace: result.trace,
+      toolResults: [{ tool: "reschedule_schedule_item", data: result.data }],
+    };
+  }
+
   if (immediateExpense && !pendingAction) {
     const profileResult = await registry.execute("get_user_profile", {}, executionContext);
     const currency = (profileResult.data as { preferredCurrency?: string }).preferredCurrency ?? "MYR";
@@ -614,6 +717,20 @@ export async function runOpenAiOrchestrator(
     };
   }
 
+  if (!pendingAction && isUnambiguousAgendaEndTimeQuestion(message)) {
+    const result = await registry.execute("get_today_agenda", malaysiaDayWindow(executionContext.now), executionContext);
+    const answer = formatUnambiguousAgendaEndTimeAnswer(result.data);
+    if (answer) {
+      return {
+        message: answer,
+        action: "answer_conversation",
+        options: [],
+        trace: result.trace,
+        toolResults: [{ tool: "get_today_agenda", data: result.data }],
+      };
+    }
+  }
+
   const retrieval = await retrieveSqlRagContext(message, registry, executionContext);
   const traceEvents = [...retrieval.trace];
   const toolResults: Array<{ tool: string; data: unknown }> = [];
@@ -692,6 +809,12 @@ export async function runOpenAiOrchestrator(
             action: "ask_question",
             options: followUp.options,
             pendingActionId: stored.id,
+            // A follow-up can be based on current research (for example,
+            // choosing a product price for a savings goal). Keep those
+            // verified result cards visible instead of turning the choice
+            // into an unverifiable text-only recommendation.
+            ...(sources ? { sources } : {}),
+            ...(searchResults ? { searchResults } : {}),
             trace: traceEvents,
             toolResults,
           };
@@ -738,6 +861,12 @@ export async function runOpenAiOrchestrator(
             toolResults,
           };
         } else if (!pendingAction && call.name === "create_schedule_item" && isRecord(result.data) && isSavedScheduleItem(result.data.item)) {
+          await rememberRecentScheduleAction(executionContext.accessToken, executionContext.userId, {
+            id: result.data.item.id,
+            title: result.data.item.title,
+            scheduledAt: result.data.item.scheduled_at,
+            reminderOffsets: result.data.item.reminder_offsets,
+          });
           return {
             message: savedScheduleMessage(result.data.item),
             action: "answer_conversation",

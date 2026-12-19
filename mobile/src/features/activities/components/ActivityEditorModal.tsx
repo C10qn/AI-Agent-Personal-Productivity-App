@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
+import { ModalBackdrop } from "../../../components/feedback/ModalBackdrop";
 import { DateTimeField } from "../../../components/inputs/DateTimeField";
 import { FloatingLabelInput } from "../../../components/inputs/FloatingLabelInput";
 import type { ScheduleAvailability } from "../../../lib/agentApi";
@@ -23,7 +24,7 @@ export function ActivityEditorModal(props: Props) {
   const recurring = props.showRepeat && props.repeat !== "none";
 
   return <Modal animationType="fade" transparent visible={props.visible} onRequestClose={props.onClose}>
-    <View style={styles.backdrop}>
+    <ModalBackdrop disabled={props.saving} onDismiss={props.onClose} style={styles.backdrop}>
       <View accessibilityViewIsModal style={[styles.modal, { backgroundColor: colors.surface, borderColor: colors.border }]}> 
         <Text style={[styles.title, { color: colors.text }]}>{props.heading}</Text>
         <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} style={styles.scroll}>
@@ -61,7 +62,7 @@ export function ActivityEditorModal(props: Props) {
         </ScrollView>
         <View style={[styles.actions, { borderTopColor: colors.border }]}><Pressable disabled={props.saving} onPress={props.onClose} style={styles.cancel}><Text style={[styles.cancelText, { color: colors.text }]}>Cancel</Text></Pressable><Pressable disabled={props.saving} onPress={props.onSave} style={[styles.save, { backgroundColor: colors.primary }]}><Text style={[styles.saveText, { color: colors.textInverse }]}>{props.saving ? "Saving…" : "Save"}</Text></Pressable></View>
       </View>
-    </View>
+    </ModalBackdrop>
   </Modal>;
 }
 

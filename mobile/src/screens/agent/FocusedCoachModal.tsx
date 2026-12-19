@@ -1,5 +1,6 @@
 import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
 
+import { ModalBackdrop } from "../../components/feedback/ModalBackdrop";
 import type { AgentResponse } from "../../lib/agentApi";
 import { useTheme } from "../../theme/ThemeProvider";
 import { radius, spacing } from "../../theme/tokens";
@@ -22,7 +23,7 @@ type Props = {
 export function FocusedCoachModal({ visible, messages, message, loading, error, response, showActionTrace, onClose, onMessageChange, onSend }: Props) {
   const { colors } = useTheme();
   return <Modal animationType="slide" onRequestClose={onClose} transparent visible={visible}>
-    <View style={styles.backdrop}>
+    <ModalBackdrop disabled={loading} onDismiss={onClose} style={styles.backdrop}>
       <View accessibilityViewIsModal style={[styles.dialog, { backgroundColor: colors.background, borderColor: colors.border }]}>
         <View style={[styles.header, { borderBottomColor: colors.border }]}>
           <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>Coach</Text>
@@ -30,7 +31,7 @@ export function FocusedCoachModal({ visible, messages, message, loading, error, 
         </View>
         <AgentScreen error={error} loading={loading} message={message} messages={messages} onMessageChange={onMessageChange} onSend={onSend} response={response} showActionTrace={showActionTrace} />
       </View>
-    </View>
+    </ModalBackdrop>
   </Modal>;
 }
 

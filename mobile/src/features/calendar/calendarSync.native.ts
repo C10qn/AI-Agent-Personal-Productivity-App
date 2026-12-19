@@ -16,6 +16,7 @@ export type CalendarSyncOutcome = { supported: true; imported: number; synced: n
 
 const SYNC_WINDOW_DAYS = 30;
 const APP_EVENT_MARKER = "[AI_AGENT_PRODUCTIVITY]";
+const MAX_CONCURRENT_SYNC_OPERATIONS = 3;
 
 function windowFromNow() {
   const start = new Date();
@@ -60,6 +61,24 @@ async function upsertEvent(calendarId: string, existingId: string | null, input:
     }
   }
   return Calendar.createEventAsync(calendarId, details);
+}
+
+/**
+ * Calendar work crosses both the native bridge and the backend. Processing a
+ * month of events strictly one by one can keep the bridge busy for minutes,
+ * which in turn causes unrelated requests to be cancelled on iOS. A small,
+ * bounded worker pool shortens the queue without flooding either side.
+ */
+async function forEachWithConcurrency<T>(items: T[], worker: (item: T) => Promise<void>) {
+  let nextIndex = 0;
+  const workerCount = Math.min(MAX_CONCURRENT_SYNC_OPERATIONS, items.length);
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (nextIndex < items.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      await worker(items[index]);
+    }
+  }));
 }
 
 /**
@@ -111,7 +130,7 @@ export async function syncDeviceCalendar(accessToken: string): Promise<CalendarS
     loadRecurringCalendarSyncCandidates(accessToken),
   ]);
 
-  for (const item of scheduleItems) {
+  await forEachWithConcurrency(scheduleItems, async (item) => {
     try {
       if (item.operation === "delete") {
         if (item.device_calendar_event_id) {
@@ -134,9 +153,9 @@ export async function syncDeviceCalendar(accessToken: string): Promise<CalendarS
       await recordScheduleCalendarSyncResult(accessToken, item.id, { deviceCalendarEventId: item.device_calendar_event_id, status: "failed", error: errorMessage(error) });
       failed += 1;
     }
-  }
+  });
 
-  for (const occurrence of occurrences) {
+  await forEachWithConcurrency(occurrences, async (occurrence) => {
     try {
       if (occurrence.operation === "delete") {
         if (occurrence.calendar_event_id) {
@@ -159,7 +178,7 @@ export async function syncDeviceCalendar(accessToken: string): Promise<CalendarS
       await recordRecurringCalendarSyncResult(accessToken, occurrence.id, { deviceCalendarEventId: occurrence.calendar_event_id, status: "failed", error: errorMessage(error) });
       failed += 1;
     }
-  }
+  });
 
   return { supported: true, imported, synced, failed };
 }

@@ -58,6 +58,27 @@ const savedScheduleItemSchema = z.object({
   reminderOffsets: z.array(z.number().int().nonnegative()).max(10),
 });
 
+/** Remember a completed direct save as well as a guided save. Follow-up
+ * language such as “move it to 4 pm” must not depend on whether the initial
+ * request happened to require a clarification. */
+export async function rememberRecentScheduleAction(
+  accessToken: string,
+  userId: string,
+  item: RecentScheduleAction["item"],
+) {
+  const { error } = await createSupabaseClient(accessToken)
+    .from("agent_pending_actions")
+    .insert({
+      user_id: userId,
+      action_kind: "schedule_item",
+      status: "completed",
+      completed_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + 15 * 60 * 1_000).toISOString(),
+      payload: { savedScheduleItem: savedScheduleItemSchema.parse(item) },
+    });
+  if (error) throw new Error("Recent schedule action could not be saved.");
+}
+
 /** Persists the one unfinished conversation action a student can resume later. */
 export async function savePendingAction(accessToken: string, userId: string, followUp: GuidedFollowUp): Promise<PendingAction> {
   const client = createSupabaseClient(accessToken);

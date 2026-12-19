@@ -12,7 +12,6 @@ import {
   completeDashboardReminder,
   confirmOneTimeItem,
   confirmRecurringPlan,
-  deferDashboardReminder,
   rescheduleDashboardReminder,
   loadDashboard,
   loadConversationMessages,
@@ -29,6 +28,7 @@ import {
   cancelScheduleItem,
   checkScheduleAvailability,
   updateScheduleItem,
+  AgentRequestInterruptedError,
   type AgentDraft,
   type AgentResponse,
   type DashboardData,
@@ -56,10 +56,11 @@ import { FinanceScreen } from "./src/screens/finance/FinanceScreen";
 import { ProfileScreen } from "./src/screens/profile/ProfileScreen";
 import { ActivityEditorModal, type ActivityFieldErrors, type ActivityRepeat } from "./src/features/activities/components/ActivityEditorModal";
 import { malaysiaDateTimeParts, sameLocalDay } from "./src/utils/date";
+import { userErrorMessage } from "./src/utils/errorMessages";
 import type { AppScreen } from "./src/models/navigation";
 import { syncDeviceCalendar } from "./src/features/calendar/calendarSync";
 import { ThemeProvider, useTheme } from "./src/theme/ThemeProvider";
-import { animateLayoutChange, motion } from "./src/theme/motion";
+import { animateLayoutChange } from "./src/theme/motion";
 import { useReduceMotion } from "./src/theme/useReduceMotion";
 
 const emptyDraft: AgentDraft = {
@@ -143,6 +144,44 @@ function refreshTargetsForAgentResponse(response: AgentResponse): Set<AgentRefre
   return targets;
 }
 
+function isSameDashboardReminder(left: DashboardReminder, right: DashboardReminder) {
+  return left.source === right.source && left.id === right.id;
+}
+
+/**
+ * Keep the tap-responsive parts of Today in sync as soon as the server has
+ * confirmed an action. The complete dashboard refresh still runs afterwards
+ * to reconcile aggregates such as routine progress and payments.
+ */
+function applyCompletedReminder(dashboard: DashboardData, reminder: DashboardReminder): DashboardData {
+  const status = reminder.planType === "payment" ? "paid" : "completed";
+  return {
+    ...dashboard,
+    today: dashboard.today.map((item) => isSameDashboardReminder(item, reminder) ? { ...item, status } : item),
+    upcoming: dashboard.upcoming.map((item) => isSameDashboardReminder(item, reminder) ? { ...item, status } : item),
+    overdue: dashboard.overdue.filter((item) => !isSameDashboardReminder(item, reminder)),
+    upcomingPayment: dashboard.upcomingPayment && isSameDashboardReminder(dashboard.upcomingPayment, reminder) ? null : dashboard.upcomingPayment,
+  };
+}
+
+function applyMovedReminder(dashboard: DashboardData, reminder: DashboardReminder, scheduledAt: string): DashboardData {
+  const movedReminder: DashboardReminder = {
+    ...reminder,
+    scheduledFor: scheduledAt,
+    effectiveFor: scheduledAt,
+    status: "scheduled",
+  };
+  const today = dashboard.today.some((item) => isSameDashboardReminder(item, reminder))
+    ? dashboard.today.map((item) => isSameDashboardReminder(item, reminder) ? movedReminder : item)
+    : [...dashboard.today, movedReminder].sort((left, right) => left.effectiveFor.localeCompare(right.effectiveFor));
+  return {
+    ...dashboard,
+    today,
+    upcoming: dashboard.upcoming.filter((item) => !isSameDashboardReminder(item, reminder)),
+    overdue: dashboard.overdue.filter((item) => !isSameDashboardReminder(item, reminder)),
+  };
+}
+
 const isAgentDemoMode = process.env.EXPO_PUBLIC_AGENT_DEMO_MODE === "true";
 
 /** New activities follow the user's configured product timezone, not the host clock. */
@@ -215,7 +254,6 @@ function AppContent() {
   const [finance, setFinance] = useState<FinanceSummary | null>(null);
   const [transactions, setTransactions] = useState<FinancialTransaction[]>([]);
   const [financeError, setFinanceError] = useState<string | null>(null);
-  const [financeLoading, setFinanceLoading] = useState(false);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileSaving, setProfileSaving] = useState(false);
@@ -226,13 +264,32 @@ function AppContent() {
   const calendarSyncInFlight = useRef(false);
   const dismissStatusNotice = useCallback(() => setStatusNotice(null), []);
 
+  const restoreAuthenticatedSession = useCallback(async () => {
+    const { data: { session: storedSession } } = await supabase.auth.getSession();
+    if (!storedSession) {
+      setSession(null);
+      return;
+    }
+    // Expo Go can remain suspended for longer than an access token's lifetime.
+    // Refresh before feature effects issue authenticated API calls, while
+    // retaining the stored session if the phone is merely offline.
+    const { data, error } = await supabase.auth.refreshSession();
+    setSession(!error && data.session ? data.session : storedSession);
+  }, []);
+
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => setSession(data.session));
+    void restoreAuthenticatedSession();
     const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       setSession(nextSession);
     });
-    return () => listener.subscription.unsubscribe();
-  }, []);
+    const subscription = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") void restoreAuthenticatedSession();
+    });
+    return () => {
+      listener.subscription.unsubscribe();
+      subscription.remove();
+    };
+  }, [restoreAuthenticatedSession]);
 
   useEffect(() => {
     if (!session) {
@@ -243,7 +300,7 @@ function AppContent() {
     setProfileError(null);
     loadUserProfile(session.access_token)
       .then(setUserProfile)
-      .catch((error) => setProfileError(error instanceof Error ? error.message : "Your profile could not be loaded."))
+      .catch((error) => setProfileError(userErrorMessage(error, "Your profile could not be loaded.")))
       .finally(() => setProfileLoading(false));
   }, [session]);
 
@@ -296,7 +353,7 @@ function AppContent() {
     loadDashboard(session.access_token)
       .then(setDashboard)
       .catch((error) => {
-        setDashboardError(error instanceof Error ? error.message : "Dashboard could not be loaded.");
+        setDashboardError(userErrorMessage(error, "Dashboard could not be loaded."));
       });
     if (screen === "dashboard") void refreshFinance();
   }, [screen, session]);
@@ -319,7 +376,7 @@ function AppContent() {
       if (animate) animateLayoutChange(reduceMotion);
       setDashboard(nextDashboard);
     } catch (error) {
-      setDashboardError(error instanceof Error ? error.message : "Dashboard could not be loaded.");
+      setDashboardError(userErrorMessage(error, "Dashboard could not be loaded."));
     }
   }
 
@@ -332,7 +389,7 @@ function AppContent() {
       await syncDeviceCalendar(accessToken);
       return true;
     } catch (error) {
-      const detail = error instanceof Error ? error.message : "Calendar sync could not be completed.";
+      const detail = userErrorMessage(error, "Calendar sync could not be completed.");
       setCalendarSyncError(detail);
       return false;
     } finally {
@@ -354,21 +411,7 @@ function AppContent() {
       setRecurringPlans(await loadRecurringPlans(session.access_token));
       return true;
     } catch (error) {
-      setRecurringError(error instanceof Error ? error.message : "Recurring plans could not be loaded.");
-      return false;
-    }
-  }
-
-  async function editRecurringPlan(planId: string, input: { title: string; description: string | null; frequency: "daily" | "weekly" | "monthly" | "yearly"; startsAt: string; durationMinutes: number; allDay: boolean; endsAt: string | null }) {
-    if (!session) return false;
-    setRecurringError(null);
-    try {
-      await updateRecurringPlan(session.access_token, planId, input);
-      const refreshed = await refreshRecurringPlans();
-      await refreshDashboard();
-      return refreshed;
-    } catch (error) {
-      setRecurringError(error instanceof Error ? error.message : "The recurring plan could not be updated.");
+      setRecurringError(userErrorMessage(error, "Recurring plans could not be loaded."));
       return false;
     }
   }
@@ -379,11 +422,15 @@ function AppContent() {
     try {
       if (plan.status === "paused") await resumeRecurringPlan(session.access_token, plan.id);
       else await pauseRecurringPlan(session.access_token, plan.id);
-      const refreshed = await refreshRecurringPlans();
-      await refreshDashboard();
-      return refreshed;
+      const status = plan.status === "paused" ? "active" : "paused";
+      setRecurringPlans((current) => current.map((item) => item.id === plan.id ? { ...item, status } : item));
+      // The server has confirmed the change. Do not hold the phone UI hostage
+      // to two expensive read models, especially while native calendar sync is
+      // also reconciling its queue.
+      void Promise.all([refreshRecurringPlans(), refreshDashboard()]);
+      return true;
     } catch (error) {
-      setRecurringError(error instanceof Error ? error.message : "The recurring plan could not be updated.");
+      setRecurringError(userErrorMessage(error, "The recurring plan could not be updated."));
       return false;
     }
   }
@@ -393,18 +440,17 @@ function AppContent() {
     setRecurringError(null);
     try {
       await cancelRecurringPlan(session.access_token, plan.id);
-      const refreshed = await refreshRecurringPlans();
-      await refreshDashboard();
-      return refreshed;
+      setRecurringPlans((current) => current.filter((item) => item.id !== plan.id));
+      void Promise.all([refreshRecurringPlans(), refreshDashboard()]);
+      return true;
     } catch (error) {
-      setRecurringError(error instanceof Error ? error.message : "The recurring plan could not be deleted.");
+      setRecurringError(userErrorMessage(error, "The recurring plan could not be deleted."));
       return false;
     }
   }
 
   async function refreshFinance() {
     if (!session) return;
-    setFinanceLoading(true);
     setFinanceError(null);
     try {
       // The summary call materializes this month's profile salary in the ledger.
@@ -415,9 +461,7 @@ function AppContent() {
       setFinance(summary);
       setTransactions(loadedTransactions);
     } catch (error) {
-      setFinanceError(error instanceof Error ? error.message : "Finance could not be loaded.");
-    } finally {
-      setFinanceLoading(false);
+      setFinanceError(userErrorMessage(error, "Finance could not be loaded."));
     }
   }
 
@@ -441,7 +485,7 @@ function AppContent() {
       setUserProfile(await updateUserProfile(session.access_token, input));
       await refreshFinance();
     } catch (error) {
-      setProfileError(error instanceof Error ? error.message : "Your preferences could not be saved.");
+      setProfileError(userErrorMessage(error, "Your preferences could not be saved."));
     } finally {
       setProfileSaving(false);
     }
@@ -482,7 +526,7 @@ function AppContent() {
     if (item.source === "recurring") {
       const plan = recurringPlans.find((candidate) => candidate.id === item.planId);
       if (plan) openActivityEditor("weekly", plan);
-      else setDashboardError("This recurring plan is no longer available to edit.");
+      else setDashboardError("This routine is no longer available. Reopen Plan and select an existing routine.");
       return;
     }
     const effectiveFor = malaysiaDateTimeParts(item.effectiveFor);
@@ -554,7 +598,7 @@ function AppContent() {
         });
         if (availability.conflicts.length > 0 && !allowActivityConflict) {
           setActivityAvailability(availability);
-          setActivityFormError("This time overlaps with an existing activity.");
+          setActivityFormError("You already have an activity at this time. Choose a suggested time, or choose to keep both activities.");
           return;
         }
       }
@@ -568,7 +612,7 @@ function AppContent() {
         });
       } else if (editingRecurringPlan) {
         if (activityRepeat === "none") {
-          setActivityFormError("A recurring plan must have a repeat frequency.");
+          setActivityFormError("Choose how often this routine should repeat, such as daily or weekly.");
           return;
         }
         await updateRecurringPlan(session.access_token, editingRecurringPlan.id, {
@@ -624,14 +668,17 @@ function AppContent() {
       if (Platform.OS !== "web" && userProfile?.calendarSyncEnabled) {
         void syncDeviceCalendarWithFeedback(session.access_token);
       }
-      await refreshDashboard();
+      // The save is already durable at this point. Refresh derived agenda
+      // data in the background so the modal and its saving state clear as soon
+      // as the user-facing action succeeds.
+      void refreshDashboard();
       if (activityRepeat !== "none") {
-        await refreshRecurringPlans();
+        void refreshRecurringPlans();
       }
       setEditingRecurringPlan(null);
       setEditingScheduleItem(null);
     } catch (error) {
-      setActivityFormError(error instanceof Error ? error.message : "The activity could not be saved.");
+      setActivityFormError(userErrorMessage(error, "The activity could not be saved."));
     } finally {
       setActivitySaving(false);
     }
@@ -642,7 +689,6 @@ function AppContent() {
     const actionId = `${reminder.source}-${reminder.id}`;
     setDashboardActionId(actionId);
     setDashboardError(null);
-    const isAttentionItem = dashboard.overdue.some((item) => `${item.source}-${item.id}` === actionId);
     try {
       const isRecurringPayment = reminder.source === "recurring" && reminder.planType === "payment";
       if (isRecurringPayment) {
@@ -659,15 +705,12 @@ function AppContent() {
         await completeDashboardReminder(session.access_token, reminder);
       }
       setStatusNotice("Task completed");
-      if (isAttentionItem) {
-        if (isRecurringPayment) void refreshFinance();
-        setTimeout(() => void refreshDashboard(true), reduceMotion ? 0 : motion.relaxed + 40);
-      } else {
-        await Promise.all([refreshDashboard(), ...(isRecurringPayment ? [refreshFinance()] : [])]);
-      }
+      setDashboard((current) => applyCompletedReminder(current, reminder));
+      if (isRecurringPayment) void refreshFinance();
+      void refreshDashboard(true);
       return true;
     } catch (error) {
-      setDashboardError(error instanceof Error ? error.message : "The reminder could not be completed.");
+      setDashboardError(userErrorMessage(error, "The reminder could not be completed."));
       return false;
     } finally {
       setDashboardActionId(null);
@@ -687,13 +730,13 @@ function AppContent() {
       // Cancellation queues a device-calendar deletion. Unlike the web app,
       // the native client can carry out that queued change immediately.
       if (Platform.OS !== "web" && userProfile?.calendarSyncEnabled) {
-        await syncDeviceCalendarWithFeedback(session.access_token);
+        void syncDeviceCalendarWithFeedback(session.access_token);
       }
-      await refreshDashboard();
+      void refreshDashboard();
       setExpandedScheduleId(null);
       return true;
     } catch (error) {
-      setDashboardError(error instanceof Error ? error.message : "The activity could not be deleted.");
+      setDashboardError(userErrorMessage(error, "The activity could not be deleted."));
       return false;
     }
   }
@@ -710,7 +753,7 @@ function AppContent() {
       setExpandedScheduleId(null);
       return true;
     } catch (error) {
-      setDashboardError(error instanceof Error ? error.message : "The recurring payment could not be recorded.");
+      setDashboardError(userErrorMessage(error, "The recurring payment could not be recorded."));
       return false;
     }
   }
@@ -728,10 +771,11 @@ function AppContent() {
     try {
       await rescheduleDashboardReminder(session.access_token, reminder, nextSlot.toISOString());
       setStatusNotice("Moved to today");
-      setTimeout(() => void refreshDashboard(true), reduceMotion ? 0 : motion.relaxed + 40);
+      setDashboard((current) => applyMovedReminder(current, reminder, nextSlot.toISOString()));
+      void refreshDashboard(true);
       return true;
     } catch (error) {
-      setDashboardError(error instanceof Error ? error.message : "The task could not be moved to today.");
+      setDashboardError(userErrorMessage(error, "The task could not be moved to today."));
       return false;
     } finally {
       setDashboardActionId(null);
@@ -765,10 +809,32 @@ function AppContent() {
       }]);
       refreshDataChangedByAgent(response);
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : "The agent could not respond. Please try again.");
-      // Preserve the user's text for a retry. The local message bubble remains
-      // visible, while the composer is restored instead of silently discarding it.
-      setMessage(trimmedMessage);
+      if (error instanceof AgentRequestInterruptedError) {
+        setErrorMessage(error.message);
+        // A cancelled native fetch does not mean the server cancelled its
+        // work. Reload persisted messages once before offering a retry, which
+        // avoids duplicate plans when the original request did complete.
+        void loadConversationMessages(session.access_token)
+          .then((storedMessages) => {
+            const requestWasStored = storedMessages.some((storedMessage) => storedMessage.role === "user" && storedMessage.content === trimmedMessage);
+            if (!requestWasStored) return;
+            setMessages(storedMessages.map((storedMessage) => ({
+              id: storedMessage.id,
+              role: storedMessage.role,
+              text: storedMessage.content,
+              createdAt: storedMessage.created_at,
+              sources: storedMessage.sources,
+              searchResults: storedMessage.searchResults,
+            })));
+            setErrorMessage(null);
+          })
+          .catch(() => undefined);
+      } else {
+        setErrorMessage(userErrorMessage(error, "The agent could not respond. Please try again."));
+        // Preserve the user's text for a retry only when the server definitely
+        // rejected or did not receive it.
+        setMessage(trimmedMessage);
+      }
     } finally {
       setLoading(false);
     }
@@ -793,7 +859,7 @@ function AppContent() {
       setCoachMessages((current) => [...current, { id: `coach-agent-${Date.now()}`, role: "agent", text: response.question, createdAt: new Date().toISOString(), sources: response.sources, searchResults: response.searchResults }]);
       refreshDataChangedByAgent(response);
     } catch (error) {
-      setCoachError(error instanceof Error ? error.message : "Coach could not respond. Please try again.");
+      setCoachError(userErrorMessage(error, "Coach could not respond. Please try again."));
       setCoachMessage(trimmedMessage);
     } finally {
       setCoachLoading(false);
@@ -838,7 +904,7 @@ function AppContent() {
           {screen === "dashboard" && <DashboardScreen dashboard={dashboard} finance={finance} error={dashboardError} completingId={dashboardActionId} onComplete={completeReminder} onMoveOverdueToToday={moveOverdueTaskToToday} onViewSchedule={() => setScreen("schedule")} onViewMoney={() => setScreen("finance")} onPlanToday={() => openCoach("Review my agenda and unfinished tasks. Help me make a realistic plan for today and point out what needs attention.", "plan")} onReviewMoney={() => openCoach("Review my finances this month. Explain what needs attention and suggest practical next steps.", "finance")} onEndOfDayReview={() => openCoach("Review my day. Summarize what I completed, help me decide what to carry forward, and suggest a realistic plan for tomorrow.", "end_of_day")} />}
           {screen === "schedule" && <ScheduleScreen selectedDate={selectedScheduleDate} items={selectedDayItems} agendaItems={[...dashboard.today, ...dashboard.upcoming]} recurringPlans={recurringPlans} error={dashboardError} expandedId={expandedScheduleId} onSelectDate={setSelectedScheduleDate} onToggleItem={(id) => setExpandedScheduleId((current) => current === id ? null : id)} onCreate={() => openActivityEditor()} onEdit={openScheduledItemEditor} onDelete={deleteScheduledActivity} onMarkPaymentPaid={markScheduledPaymentPaid} onManageRoutines={() => setScreen("recurring")} />}
           {screen === "recurring" && <RecurringScreen plans={recurringPlans} error={recurringError} onCreate={() => openActivityEditor("weekly")} onEdit={(plan) => openActivityEditor("weekly", plan)} onPauseResume={toggleRecurringPlan} onDelete={deleteRecurringPlan} onBack={() => setScreen("schedule")} />}
-          {screen === "finance" && <FinanceScreen accessToken={session.access_token} finance={finance} transactions={transactions} loading={financeLoading} error={financeError} onRefresh={refreshFinance} onCoachAdvice={showFinanceCoachAdvice} onNotice={setStatusNotice} upcomingPayment={dashboard.upcomingPayment} onOpenCoach={(prompt) => openCoach(prompt ?? "Review my finances this month. Explain what needs attention and suggest practical next steps.", /goal|saving/i.test(prompt ?? "") ? "goals" : "finance")} />}
+          {screen === "finance" && <FinanceScreen accessToken={session.access_token} finance={finance} transactions={transactions} error={financeError} onRefresh={refreshFinance} onCoachAdvice={showFinanceCoachAdvice} onNotice={setStatusNotice} upcomingPayment={dashboard.upcomingPayment} onOpenCoach={(prompt) => openCoach(prompt ?? "Review my finances this month. Explain what needs attention and suggest practical next steps.", /goal|saving/i.test(prompt ?? "") ? "goals" : "finance")} />}
           {screen === "agent" && <AgentScreen messages={messages} message={message} loading={loading} error={errorMessage} response={agentResponse} showActionTrace={userProfile?.showActionTrace ?? true} onMessageChange={setMessage} onSend={sendToAgent} />}
           {screen === "profile" && <ProfileScreen profile={userProfile} loading={profileLoading} error={profileError} calendarSyncError={calendarSyncError} calendarSyncing={calendarSyncing} saving={profileSaving} onSave={saveUserProfile} onSyncCalendar={() => void syncCalendarNow()} onLogout={() => void supabase.auth.signOut()} />}
         </AppShell>

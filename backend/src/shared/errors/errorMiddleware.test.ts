@@ -20,18 +20,18 @@ describe("error middleware", () => {
     expect(response.body.requestId).toBeTypeOf("string");
   });
 
-  it("keeps unexpected production failures generic", async () => {
+  it.each(["production", "development"])("keeps unexpected %s failures understandable", async (environment) => {
     const app = express();
     app.use(requestContext);
     app.get("/failure", () => { throw new Error("provider diagnostic"); });
     app.use(errorMiddleware);
 
     const previousEnvironment = process.env.NODE_ENV;
-    process.env.NODE_ENV = "production";
+    process.env.NODE_ENV = environment;
     const response = await request(app).get("/failure");
     process.env.NODE_ENV = previousEnvironment;
 
     expect(response.status).toBe(500);
-    expect(response.body.message).toBe("The request could not be completed.");
+    expect(response.body.message).toBe("We couldn’t complete that action. Please try again. If it keeps happening, contact support.");
   });
 });

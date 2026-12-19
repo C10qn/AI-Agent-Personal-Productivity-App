@@ -20,15 +20,6 @@ export const radius = {
   pill: 999,
 } as const;
 
-export const typeScale = {
-  eyebrow: 12,
-  body: 16,
-  bodySmall: 14,
-  label: 14,
-  title: 22,
-  display: 30,
-} as const;
-
 export type ThemeColors = {
   background: string;
   surface: string;
@@ -99,13 +90,3 @@ export const darkColors: ThemeColors = {
   focus: "#A7DDF0",
   accent: "#F0B17D",
 };
-
-export const elevation = {
-  card: {
-    elevation: 1,
-    shadowColor: "#0E1A22",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-  },
-} as const;

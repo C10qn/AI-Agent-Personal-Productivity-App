@@ -27,11 +27,11 @@ describe("agent provider failures", () => {
   it("maps active OpenAI orchestration failures without exposing provider details", () => {
     expect(classifyAgentFailure("OpenAI orchestrator request timed out.")).toEqual({
       status: 504,
-      message: "The AI provider took too long to respond. Please try again.",
+      message: "Agent is taking longer than usual. Check whether your requested changes were saved before trying again.",
     });
     expect(classifyAgentFailure("OpenAI orchestrator request failed with status 503.")).toEqual({
       status: 503,
-      message: "The AI provider is temporarily unavailable. Please try again.",
+      message: "Agent is temporarily unavailable. Please try again in a few minutes.",
     });
   });
 });

@@ -23,14 +23,12 @@ export const errorMiddleware: ErrorRequestHandler = (error, _request, response, 
   const applicationError = error instanceof ApplicationError
     ? error
     : error instanceof ZodError
-      ? new ApplicationError("INVALID_REQUEST", "The request contains invalid data.", 400, error.flatten())
-      : new ApplicationError("INTERNAL_ERROR", "The request could not be completed.", 500);
+      ? new ApplicationError("INVALID_REQUEST", "Some details are missing or incorrect. Check the fields and try again.", 400, error.flatten())
+      : new ApplicationError("INTERNAL_ERROR", "We couldn’t complete that action. Please try again. If it keeps happening, contact support.", 500);
 
   response.status(applicationError.status).json({
     code: applicationError.code,
-    message: isDevelopment && applicationError.code === "INTERNAL_ERROR" && error instanceof Error
-      ? error.message
-      : applicationError.message,
+    message: applicationError.message,
     ...(applicationError.details === undefined ? {} : { details: applicationError.details }),
     ...(requestId ? { requestId } : {}),
   });

@@ -9,10 +9,10 @@ export const motion = {
 } as const;
 
 /** Animates expansion and collapse without making application state depend on animation completion. */
-export function animateLayoutChange(reduceMotion: boolean) {
+export function animateLayoutChange(reduceMotion: boolean, duration: number = motion.standard) {
   if (reduceMotion) return;
   LayoutAnimation.configureNext({
-    duration: motion.standard,
+    duration,
     create: { type: LayoutAnimation.Types.easeInEaseOut, property: LayoutAnimation.Properties.opacity },
     update: { type: LayoutAnimation.Types.easeInEaseOut },
     delete: { type: LayoutAnimation.Types.easeInEaseOut, property: LayoutAnimation.Properties.opacity },

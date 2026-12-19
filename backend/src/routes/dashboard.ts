@@ -96,10 +96,13 @@ function routineWindows(now: Date) {
 type RoutinePlan = { id: string; title: string; plan_type: string; status: string };
 type Occurrence = { plan_id: string; effective_for: string; status: string };
 
-function summarizeRoutineProgress(plans: RoutinePlan[], occurrences: Occurrence[], start: string, end: string) {
+export function summarizeRoutineProgress(plans: RoutinePlan[], occurrences: Occurrence[], start: string, end: string) {
   return plans.flatMap((plan) => {
     if (plan.plan_type !== "activity" || plan.status !== "active") return [];
-    const period = occurrences.filter((occurrence) => occurrence.plan_id === plan.id && occurrence.effective_for >= start && occurrence.effective_for < end && !["cancelled", "skipped"].includes(occurrence.status));
+    const period = occurrences.filter((occurrence) => occurrence.plan_id === plan.id
+      && occurrence.effective_for >= start
+      && occurrence.effective_for < end
+      && ["scheduled", "due", "deferred", "completed", "paid"].includes(occurrence.status));
     if (period.length === 0) return [];
     return [{ planId: plan.id, title: plan.title, completed: period.filter((occurrence) => occurrence.status === "completed").length, scheduled: period.length }];
   });
@@ -132,6 +135,7 @@ dashboardRouter.get("/", requireAuthenticatedUser, async (request, response) => 
     .from("plan_occurrences")
     .select("plan_id, effective_for, status")
     .eq("user_id", authenticatedRequest.auth.userId)
+    .in("status", ["scheduled", "due", "deferred", "completed", "paid"])
     .gte("effective_for", routineWindowStart)
     .lt("effective_for", windows.monthEnd);
 
