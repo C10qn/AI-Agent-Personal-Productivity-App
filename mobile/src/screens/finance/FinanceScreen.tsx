@@ -107,10 +107,10 @@ export function FinanceScreen({ accessToken, finance, transactions, error, onRef
     const preferredCurrency = finance?.preferences.currency ?? "MYR";
     const total = finance?.month.totalsByCurrency.find((item) => item.currency === preferredCurrency)
         ?? finance?.month.totalsByCurrency[0];
-    const spendingByCategory = useMemo(() => {
-        const start = finance?.month.start?.slice(0, 10);
-        const totals = new Map<string, number>();
-        transactions.filter((transaction) => transaction.transaction_type === "expense" && (!start || transaction.occurred_at >= start)).forEach((transaction) => {
+        const spendingByCategory = useMemo(() => {
+            const startMs = finance?.month.start ? new Date(finance.month.start).getTime() : null;
+            const totals = new Map<string, number>();
+            transactions.filter((transaction) => transaction.transaction_type === "expense" && (startMs === null || new Date(transaction.occurred_at).getTime() >= startMs)).forEach((transaction) => {
             const category = transaction.category || "Other";
             totals.set(category, (totals.get(category) ?? 0) + Number(transaction.amount));
         });
