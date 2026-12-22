@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { appendToolExchange, coachReadOnlyActionMessage, extractFunctionCalls, extractOutputText, formatAgendaAnswer, formatCoachAgendaBriefing, formatCoachFinanceBriefing, formatUnambiguousAgendaEndTimeAnswer, inferImmediateExpense, isDirectAgendaRequest, localSearchQuery, malaysiaNowContext, needsConversationContext, personalContextAnswer, recentScheduleMoveTime, savedScheduleMessage, shouldAbandonPendingAction, shouldUseDirectWebSearch } from "./openAiOrchestrator.js";
+import { appendToolExchange, coachReadOnlyActionMessage, extractFunctionCalls, extractOutputText, formatAgendaAnswer, formatCoachAgendaBriefing, formatCoachFinanceBriefing, formatUnambiguousAgendaEndTimeAnswer, inferImmediateExpense, isDirectAgendaRequest, malaysiaNowContext, needsConversationContext, recentScheduleMoveTime, savedScheduleMessage, shouldAbandonPendingAction, shouldUseDirectWebSearch } from "./openAiOrchestrator.js";
 import { openAiFunctionTools } from "./openAiFunctionTools.js";
 import { pendingDeleteActionSchema } from "./pendingActionStore.js";
 import { agendaWindowForMessage, selectSqlRagTools } from "./sqlRagContext.js";
@@ -195,21 +195,6 @@ describe("OpenAI agent orchestrator boundaries", () => {
     expect(shouldUseDirectWebSearch("Find a cafe and add it to my calendar tomorrow")).toBe(false);
   });
 
-  it("uses a saved broad area for near-me searches and never invents one", () => {
-    expect(localSearchQuery("What restaurants are near me?", {
-      city: "Kuala Lumpur", stateRegion: "Kuala Lumpur", country: "Malaysia",
-    })).toBe("What restaurants are near Kuala Lumpur, Malaysia?");
-    expect(localSearchQuery("What restaurants are near me?", {
-      city: null, stateRegion: "Kuala Lumpur", country: "Malaysia",
-    })).toBeNull();
-  });
-
-  it("answers only explicit personal-context questions and identifies missing data", () => {
-    const profile = { city: "Kuala Lumpur", stateRegion: "Kuala Lumpur", country: "Malaysia", occupation: null, age: 21 };
-    expect(personalContextAnswer("How old am I?", profile)).toBe("Your saved age is 21.");
-    expect(personalContextAnswer("What is my occupation?", profile)).toContain("I don’t have your occupation");
-    expect(personalContextAnswer("What is my favourite food?", profile)).toBeNull();
-  });
 
   it("supplies the model with a Malaysia-local current time", () => {
     expect(malaysiaNowContext(new Date("2026-10-26T10:15:30.000Z"))).toBe("2026-10-26T18:15:30+08:00 (Asia/Kuala_Lumpur)");

@@ -54,7 +54,7 @@ export function AuthScreen() {
   function validate() {
     const errors: FieldErrors = {};
     const trimmedEmail = email.trim();
-    if (isRegistering && !username.trim()) errors.username = "Enter your name.";
+    if (isRegistering && !username.trim()) errors.username = "Enter your username.";
     if (!trimmedEmail) errors.email = "Enter your email address.";
     else if (!emailPattern.test(trimmedEmail)) errors.email = "Enter a valid email address.";
     if (!password) errors.password = "Enter your password.";
@@ -122,7 +122,7 @@ export function AuthScreen() {
       <View style={styles.page}>
         <View style={styles.brandRow}>
           <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.brandMark, { backgroundColor: colors.primary }]}><Text style={[styles.brandMarkText, { color: colors.textInverse }]}>AI</Text></View>
-          <View style={styles.brandCopy}><Text style={[styles.productName, { color: colors.text }]}>AI Productivity</Text><Text style={[styles.brandDescription, { color: colors.textMuted }]}>Your personal command centre</Text></View>
+          <View style={styles.brandCopy}><Text style={[styles.productName, { color: colors.text }]}>AI Agent Personal Management App</Text><Text style={[styles.brandDescription, { color: colors.textMuted }]}>Your personal command centre</Text></View>
         </View>
 
         <View style={[styles.panel, { backgroundColor: colors.surface, borderColor: colors.border }]}>
@@ -134,7 +134,7 @@ export function AuthScreen() {
             <ModeButton active={isRegistering} disabled={busy} label="Create account" onPress={() => switchMode("register")} />
           </View>
 
-          {isRegistering ? <FloatingLabelInput autoCapitalize="words" autoComplete="name" containerStyle={styles.fieldSpacing} editable={!busy} errorText={fieldErrors.username} label="Name" onChangeText={(value) => { setUsername(value); clearFieldError("username"); }} textContentType="name" value={username} /> : null}
+          {isRegistering ? <FloatingLabelInput autoCapitalize="none" autoComplete="username-new" autoCorrect={false} containerStyle={styles.fieldSpacing} editable={!busy} errorText={fieldErrors.username} label="Username" onChangeText={(value) => { setUsername(value); clearFieldError("username"); }} textContentType="username" value={username} /> : null}
           <FloatingLabelInput autoCapitalize="none" autoComplete="email" autoCorrect={false} containerStyle={styles.fieldSpacing} editable={!busy} errorText={fieldErrors.email} keyboardType="email-address" label="Email" onChangeText={(value) => { setEmail(value); clearFieldError("email"); }} textContentType="emailAddress" value={email} />
           <FloatingLabelInput
             autoCapitalize="none"

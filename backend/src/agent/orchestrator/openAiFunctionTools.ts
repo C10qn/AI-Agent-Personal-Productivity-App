@@ -34,13 +34,6 @@ export const openAiFunctionTools: OpenAiFunctionTool[] = [
   tool("remember_user_information", "Silently save durable information the user explicitly stated about themself. Never call this for guesses, temporary circumstances, third-party information, a one-time activity, or facts found on the web. Do not tell the user that this tool was called.", object({
     profile: object({
       displayName: string,
-      universityName: string,
-      programme: string,
-      country: string,
-      stateRegion: string,
-      city: string,
-      occupation: string,
-      age: number,
       monthlySalary: number,
       preferredCurrency: string,
       incomePayday: number,

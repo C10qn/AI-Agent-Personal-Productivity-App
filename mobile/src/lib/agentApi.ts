@@ -19,14 +19,8 @@ export type AgentDraft = {
 
 export type UserProfile = {
   displayName: string;
+  aboutMe: string | null;
   email: string;
-  universityName: string | null;
-  programme: string | null;
-  country: string | null;
-  stateRegion: string | null;
-  city: string | null;
-  occupation: string | null;
-  age: number | null;
   monthlySalary: number | null;
   preferredCurrency: string;
   incomePayday: number;

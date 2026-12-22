@@ -5,13 +5,7 @@ import type { UpdateProfile } from "./profileSchemas.js";
 type ProfileRow = {
   username: string;
   email: string;
-  university_name: string | null;
-  programme: string | null;
-  country: string | null;
-  state_region: string | null;
-  city: string | null;
-  occupation: string | null;
-  age: number | null;
+  about_me?: string | null;
   monthly_salary: number | string | null;
   preferred_currency: string;
   income_payday: number;
@@ -35,13 +29,7 @@ export function mapProfile(row: ProfileRow) {
   return {
     displayName: row.username,
     email: row.email,
-    universityName: row.university_name,
-    programme: row.programme,
-    country: row.country,
-    stateRegion: row.state_region,
-    city: row.city,
-    occupation: row.occupation,
-    age: row.age,
+    aboutMe: row.about_me ?? null,
     monthlySalary: row.monthly_salary === null ? null : Number(row.monthly_salary),
     preferredCurrency: row.preferred_currency,
     incomePayday: row.income_payday,

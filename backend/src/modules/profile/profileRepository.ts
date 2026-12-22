@@ -1,7 +1,7 @@
 import { createSupabaseClient } from "../../lib/supabase.js";
 import type { UpdateProfile } from "./profileSchemas.js";
 
-const profileFields = "username, email, university_name, programme, country, state_region, city, occupation, age, monthly_salary, preferred_currency, income_payday, monthly_spending_target, default_task_duration_minutes, default_reminder_minutes, response_style, proactive_suggestions_enabled, show_action_trace, calendar_sync_enabled";
+const profileFields = "username, email, about_me, monthly_salary, preferred_currency, income_payday, monthly_spending_target, default_task_duration_minutes, default_reminder_minutes, response_style, proactive_suggestions_enabled, show_action_trace, calendar_sync_enabled";
 
 /** Isolates profile persistence from HTTP and AI orchestration. */
 export function createProfileRepository(accessToken: string, userId: string) {
@@ -10,13 +10,7 @@ export function createProfileRepository(accessToken: string, userId: string) {
   const profileRow = (input: UpdateProfile) => {
     const row: Record<string, unknown> = {};
     if (input.displayName !== undefined) row.username = input.displayName;
-    if ("universityName" in input) row.university_name = input.universityName;
-    if ("programme" in input) row.programme = input.programme;
-    if ("country" in input) row.country = input.country;
-    if ("stateRegion" in input) row.state_region = input.stateRegion;
-    if ("city" in input) row.city = input.city;
-    if ("occupation" in input) row.occupation = input.occupation;
-    if ("age" in input) row.age = input.age;
+    if (input.aboutMe !== undefined) row.about_me = input.aboutMe;
     if ("monthlySalary" in input) row.monthly_salary = input.monthlySalary;
     if (input.preferredCurrency !== undefined) row.preferred_currency = input.preferredCurrency;
     if (input.incomePayday !== undefined) row.income_payday = input.incomePayday;

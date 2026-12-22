@@ -22,19 +22,23 @@ type Form = Omit<UserProfile, "email">;
 
 function makeForm(profile: UserProfile): Form {
   const { email: _email, ...form } = profile;
-  return form;
+  return { ...form, aboutMe: profile.aboutMe ?? "" };
 }
 
 function toSaveInput(form: Form): Partial<Omit<UserProfile, "email">> {
   return {
-    ...form,
     displayName: form.displayName.trim(),
-    universityName: form.universityName?.trim() || null,
-    programme: form.programme?.trim() || null,
-    country: form.country?.trim() || null,
-    stateRegion: form.stateRegion?.trim() || null,
-    city: form.city?.trim() || null,
-    occupation: form.occupation?.trim() || null,
+    aboutMe: form.aboutMe?.trim() ?? "",
+    monthlySalary: form.monthlySalary,
+    preferredCurrency: form.preferredCurrency,
+    incomePayday: form.incomePayday,
+    monthlySpendingTarget: form.monthlySpendingTarget,
+    defaultTaskDurationMinutes: form.defaultTaskDurationMinutes,
+    defaultReminderMinutes: form.defaultReminderMinutes,
+    responseStyle: form.responseStyle,
+    proactiveSuggestionsEnabled: form.proactiveSuggestionsEnabled,
+    showActionTrace: form.showActionTrace,
+    calendarSyncEnabled: form.calendarSyncEnabled,
   };
 }
 
@@ -45,7 +49,7 @@ export function ProfileScreen({ profile, loading, error, calendarSyncError, cale
   const { colors } = useTheme();
 
   useEffect(() => {
-    if (profile) setForm(makeForm(profile));
+    if (profile) setForm((current) => current && JSON.stringify(toSaveInput(current)) !== lastAttemptedSignature.current ? current : makeForm(profile));
   }, [profile]);
 
   const saveInput = useMemo(() => form ? toSaveInput(form) : null, [form]);
@@ -98,20 +102,10 @@ export function ProfileScreen({ profile, loading, error, calendarSyncError, cale
 
       {error ? <Text style={[styles.error, { backgroundColor: colors.dangerSoft, color: colors.danger }]}>{error}</Text> : null}
       <Section title="Personal context">
-        <ProfileGroup title="About you">
-          <Field label="Display name" value={form.displayName} onChangeText={(value) => update("displayName", value)} />
-          <Field label="Occupation" value={form.occupation ?? ""} onChangeText={(value) => update("occupation", value || null)} />
-          <Field label="Age" keyboardType="decimal-pad" value={form.age === null ? "" : String(form.age)} onChangeText={(value) => update("age", value === "" ? null : Number(value.replace(/\D/g, "")) || null)} />
-        </ProfileGroup>
-        <ProfileGroup title="Study">
-          <Field label="University" value={form.universityName ?? ""} onChangeText={(value) => update("universityName", value || null)} />
-          <Field label="Programme or course" value={form.programme ?? ""} onChangeText={(value) => update("programme", value || null)} />
-        </ProfileGroup>
-        <ProfileGroup title="Location" last>
-          <Field label="Country" value={form.country ?? ""} onChangeText={(value) => update("country", value || null)} />
-          <Field label="State or region" value={form.stateRegion ?? ""} onChangeText={(value) => update("stateRegion", value || null)} />
-          <Field label="City" value={form.city ?? ""} onChangeText={(value) => update("city", value || null)} />
-        </ProfileGroup>
+        <View style={styles.personalContext}>
+          <Field label="Username" value={form.displayName} onChangeText={(value) => update("displayName", value)} />
+          <View style={styles.field}><FloatingLabelInput label="About me" placeholder="Tell your AI about your studies, work, location, interests, or preferences." multiline maxLength={4000} autoCapitalize="sentences" style={{ minHeight: 160 }} value={form.aboutMe ?? ""} onChangeText={(value) => update("aboutMe", value)} /></View>
+        </View>
       </Section>
 
       <Section title="Finance">
@@ -123,7 +117,7 @@ export function ProfileScreen({ profile, loading, error, calendarSyncError, cale
           onChangeText={(value) => update("preferredCurrency", value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3))}
         />
         <Field
-          label={`Monthly salary (${form.preferredCurrency})`}
+          label="Monthly salary"
           keyboardType="decimal-pad"
           value={form.monthlySalary === null ? "" : String(form.monthlySalary)}
           onChangeText={(value) => updatePositiveAmount("monthlySalary", value)}
@@ -136,7 +130,7 @@ export function ProfileScreen({ profile, loading, error, calendarSyncError, cale
           onChangeText={updatePayday}
         />
         <Field
-          label={`Monthly spending target (${form.preferredCurrency})`}
+          label="Monthly spending target"
           keyboardType="decimal-pad"
           value={form.monthlySpendingTarget === null ? "" : String(form.monthlySpendingTarget)}
           onChangeText={(value) => updatePositiveAmount("monthlySpendingTarget", value)}
@@ -166,11 +160,6 @@ export function ProfileScreen({ profile, loading, error, calendarSyncError, cale
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   const { colors } = useTheme();
   return <View style={styles.section}><Text style={[styles.sectionTitle, { color: colors.textMuted }]}>{title}</Text><View style={[styles.sectionCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>{children}</View></View>;
-}
-
-function ProfileGroup({ title, last = false, children }: { title: string; last?: boolean; children: React.ReactNode }) {
-  const { colors } = useTheme();
-  return <View style={[styles.profileGroup, !last && { borderBottomColor: colors.border, borderBottomWidth: 1 }]}><Text style={[styles.profileGroupTitle, { color: colors.textMuted }]}>{title}</Text>{children}</View>;
 }
 
 function Field({ label, keyboardType = "default", autoCapitalize = "words", maxLength, value, onChangeText }: { label: string; keyboardType?: "default" | "decimal-pad"; autoCapitalize?: "none" | "sentences" | "words" | "characters"; maxLength?: number; value: string; onChangeText: (value: string) => void }) {
@@ -205,7 +194,7 @@ const styles = StyleSheet.create({
   error: { borderRadius: radius.sm, marginBottom: spacing[4], padding: spacing[3] },
   section: { marginBottom: spacing[6] }, sectionTitle: { fontSize: 15, fontWeight: "600", marginBottom: spacing[2] },
   sectionCard: { borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, overflow: "hidden" },
-  profileGroup: { paddingTop: spacing[3] }, profileGroupTitle: { fontSize: 13, fontWeight: "500", paddingBottom: spacing[1], paddingHorizontal: spacing[4] },
+  personalContext: { paddingVertical: spacing[2] },
   field: { paddingBottom: spacing[2], paddingHorizontal: spacing[4], paddingTop: spacing[2] }, rowLabel: { fontSize: 15, fontWeight: "500" }, description: { fontSize: 13, lineHeight: 18, marginTop: 3 },
   input: { backgroundColor: "#f8fafc", borderColor: "#dbe4f0", borderRadius: 10, borderWidth: 1, color: "#0f172a", fontSize: 16, minHeight: 44, paddingHorizontal: 12 },
   choiceRow: { borderBottomWidth: StyleSheet.hairlineWidth, gap: spacing[3], padding: spacing[4] }, choiceHeader: { alignItems: "center", flexDirection: "row", justifyContent: "space-between" }, value: { fontSize: 13 }, choices: { flexDirection: "row", flexWrap: "wrap", gap: spacing[2] }, choice: { alignItems: "center", borderRadius: radius.sm, borderWidth: 1, justifyContent: "center", minHeight: 40, paddingHorizontal: spacing[3] }, choiceText: { fontSize: 13, fontWeight: "500" },

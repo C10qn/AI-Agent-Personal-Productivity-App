@@ -10,13 +10,7 @@ import { rememberUserInformationSchema } from "./profileMemorySchemas.js";
 /** Returns only preference fields appropriate for agent personalisation, never the user's email. */
 const profileContextSchema = z.object({
   displayName: z.string(),
-  universityName: z.string().nullable(),
-  programme: z.string().nullable(),
-  country: z.string().nullable(),
-  stateRegion: z.string().nullable(),
-  city: z.string().nullable(),
-  occupation: z.string().nullable(),
-  age: z.number().int().nullable(),
+  aboutMe: z.string().nullable(),
   monthlySalary: z.number().nullable(),
   preferredCurrency: z.string(),
   incomePayday: z.number().int(),

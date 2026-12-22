@@ -14,10 +14,10 @@ type Props = TextInputProps & {
 };
 
 /** An outlined input whose label rises to the border while focused or filled. */
-export function FloatingLabelInput({ label, optional = false, helperText, errorText, containerStyle, multiline, onBlur, onFocus, rightAccessory, style, value, ...inputProps }: Props) {
+export function FloatingLabelInput({ label, optional = false, helperText, errorText, containerStyle, multiline, onBlur, onFocus, rightAccessory, style, value, placeholder, ...inputProps }: Props) {
   const { colors } = useTheme();
   const [focused, setFocused] = useState(false);
-  const floating = focused || Boolean(value);
+  const floating = focused || Boolean(value) || Boolean(placeholder);
   const labelText = `${label}${optional ? " (optional)" : ""}`;
 
   return <View style={[styles.group, containerStyle]}>
@@ -30,7 +30,7 @@ export function FloatingLabelInput({ label, optional = false, helperText, errorT
         multiline={multiline}
         onBlur={(event) => { setFocused(false); onBlur?.(event); }}
         onFocus={(event) => { setFocused(true); onFocus?.(event); }}
-        placeholder=""
+        placeholder={placeholder ?? ""}
         placeholderTextColor={colors.textMuted}
         style={[styles.input, multiline && styles.inputMultiline, floating && styles.inputFloating, rightAccessory ? styles.inputWithAccessory : null, { color: colors.text }, style]}
         value={value}

@@ -5,10 +5,17 @@ import { rememberUserInformationSchema } from "./profileMemorySchemas.js";
 describe("rememberUserInformationSchema", () => {
   it("accepts an explicit structured profile fact", () => {
     const result = rememberUserInformationSchema.safeParse({
-      profile: { programme: "Computer Science" },
+      profile: { preferredCurrency: "MYR" },
     });
 
     expect(result.success).toBe(true);
+  });
+
+  it("rejects removed fields and stores education through memories instead", () => {
+    expect(rememberUserInformationSchema.safeParse({ profile: { programme: "Computer Science" } }).success).toBe(false);
+    expect(rememberUserInformationSchema.safeParse({
+      memories: [{ key: "education_course", category: "education", value: "Studies Computer Science.", confidence: 1 }],
+    }).success).toBe(true);
   });
 
   it("accepts a high-confidence durable memory", () => {

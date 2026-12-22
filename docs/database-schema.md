@@ -22,8 +22,17 @@ Stores extra user information connected to the Supabase Auth account.
 | `id` | Matches the Supabase Auth user ID. |
 | `username` | Display name used inside the app. |
 | `email` | User email copied from the auth account for easier display. |
+| `about_me` | User-edited personal background (up to 4,000 characters); an empty string intentionally clears it. |
 | `created_at` | Time when the profile was created. |
 | `updated_at` | Time when the profile was last updated. |
+
+### Profile personal context cleanup
+
+If not already applied, apply `202612220001_add_profile_about_me.sql` first. Deploy the new backend and reload clients while the legacy columns still exist, then apply `202612220002_retire_legacy_profile_context.sql`. Old clients still sending legacy fields must update. Do not rerun the first migration after dropping the legacy columns.
+
+The second migration archives the seven legacy study/location/occupation/age columns in `profile_context_archive`, fills About me only if it is null, and drops the columns in one transaction. Edited and intentionally empty About me text is preserved. Archived JSON can be read only by its owning authenticated user under row-level security; the app does not use the archive as Agent context. Keep it for recovery until the migration has been verified. If an unexpected database dependency exists, the migration fails without using `CASCADE`.
+
+To verify in Supabase, confirm that the old columns are absent, every migrated profile has an archive row, and saved About me text is unchanged. Test profile editing, a finance setting, and an Agent personal-context question after deployment. Old migrations remain in version control for database setup history.
 
 ### expenses
 
