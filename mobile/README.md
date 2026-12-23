@@ -1,13 +1,17 @@
-# Mobile test application
+# AI Agent Productivity client
 
-This Expo app tests the real agent flow: Supabase email/password sign-in, guided
-agent questions with options, then explicit recurring-plan confirmation.
+This React Native/Expo workspace runs Today, Plan, Money, Agent, Profile, and temporary Coach advice chats on the web and compatible Android/iPhone devices.
 
-## Local configuration
+Follow the root [installation and usage guide](../README.md) to configure Supabase, apply migrations, install workspace dependencies, and start the backend.
 
-Copy `.env.example` to `.env` and supply the Supabase URL, publishable key, and
-the backend URL. On a physical phone, the backend URL must use your computer's
-local network address, for example `http://192.168.1.20:3000`; `localhost` would
-refer to the phone itself.
+From this folder, run:
 
-Do not add the OpenAI API key to this folder. It belongs only in `backend/.env`.
+```powershell
+npx.cmd expo start --web --port 8081
+```
+
+For Expo Go on a phone, use `npx.cmd expo start --lan`. Set `EXPO_PUBLIC_API_BASE_URL` in `.env` to the backend's reachable address: for example, `http://localhost:3000` for web on the same computer or `http://192.168.1.20:3000` on a phone. Replace the example Wi-Fi address and match the backend's configured port.
+
+Device calendar features require a compatible phone and permission. Imported events are read-only in this app. Coach provides advice; Agent and manual forms perform supported saved actions.
+
+Only public client configuration belongs here. OpenAI and Firecrawl secrets belong in `backend/.env`.
