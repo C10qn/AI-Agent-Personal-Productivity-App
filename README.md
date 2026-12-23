@@ -1,4 +1,4 @@
-# AI-Assisted Personal Management Application
+# AI Agent Personal Management Application
 
 Short project name: `ai-personal-management`
 
