@@ -42,7 +42,7 @@ export function AgentComposer({ value, loading, onChange, onSend }: Props) {
             onSend();
           }
         }}
-        placeholder="Message Coach"
+        placeholder="Ask a question or request an action…"
         placeholderTextColor={colors.textMuted}
         scrollEnabled={!isWeb}
         style={[styles.input, !isWeb && styles.inputNative, { backgroundColor: colors.surfaceMuted, borderColor: colors.border, color: colors.text, height: isWeb ? inputHeight : MIN_INPUT_HEIGHT }]}

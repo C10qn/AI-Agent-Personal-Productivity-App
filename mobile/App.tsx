@@ -550,10 +550,12 @@ function AppContent() {
 
   async function saveManualActivity() {
     if (!session) return;
+    const recurringPayment = activityPlanType === "payment" && activityRepeat !== "none";
+    const effectiveAllDay = activityAllDay || recurringPayment;
     const validationErrors: ActivityFieldErrors = {};
     if (!activityTitle.trim()) validationErrors.title = "Enter a title for this activity.";
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(activityDate) || (!activityAllDay && !/^\d{2}:\d{2}$/.test(activityTime))) {
-      validationErrors.timing = activityAllDay ? "Choose a valid date." : "Choose a valid date and time.";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(activityDate) || (!effectiveAllDay && !/^\d{2}:\d{2}$/.test(activityTime))) {
+      validationErrors.timing = effectiveAllDay ? "Choose a valid date." : "Choose a valid date and time.";
     }
     if (Object.keys(validationErrors).length > 0) {
       setActivityFieldErrors(validationErrors);
@@ -567,20 +569,25 @@ function AppContent() {
       return;
     }
     setActivityFieldErrors({});
-    const startsAt = `${activityDate}T${activityAllDay ? "00:00" : activityTime}:00+08:00`;
+    // The recurrence engine anchors monthly plans by UTC day. 08:00 in
+    // Malaysia is UTC midnight, keeping date-only payment due days stable.
+    const startTime = recurringPayment ? "08:00" : effectiveAllDay ? "00:00" : activityTime;
+    const startsAt = `${activityDate}T${startTime}:00+08:00`;
     const hasEndDate = Boolean(activityEndDate);
     const hasEndTime = Boolean(activityEndTime);
-    if (activityRepeat !== "none" && hasEndDate !== hasEndTime) {
+    if (activityRepeat !== "none" && !recurringPayment && hasEndDate !== hasEndTime) {
       setActivityFormError("Choose both an end date and end time, or leave both blank for an ongoing plan.");
       return;
     }
-    if ((hasEndDate && !/^\d{4}-\d{2}-\d{2}$/.test(activityEndDate)) || (hasEndTime && !/^\d{2}:\d{2}$/.test(activityEndTime))) {
-      setActivityFormError("Choose a valid end date and time.");
+    if ((hasEndDate && !/^\d{4}-\d{2}-\d{2}$/.test(activityEndDate)) || (!recurringPayment && hasEndTime && !/^\d{2}:\d{2}$/.test(activityEndTime))) {
+      setActivityFormError(recurringPayment ? "Choose a valid stop date." : "Choose a valid end date and time.");
       return;
     }
-    const endsAt = hasEndDate && hasEndTime ? `${activityEndDate}T${activityEndTime}:00+08:00` : null;
+    const endsAt = recurringPayment
+      ? hasEndDate ? `${activityEndDate}T23:59:59+08:00` : null
+      : hasEndDate && hasEndTime ? `${activityEndDate}T${activityEndTime}:00+08:00` : null;
     if (endsAt && new Date(endsAt).getTime() <= new Date(startsAt).getTime()) {
-      setActivityFormError("The end date and time must be after the start.");
+      setActivityFormError(recurringPayment ? "The stop date must be on or after the first due date." : "The end date and time must be after the start.");
       return;
     }
     setActivitySaving(true);
@@ -588,11 +595,11 @@ function AppContent() {
     try {
       // All-day items are reminders or day-level plans, so they intentionally
       // coexist with timed activities and do not participate in conflict checks.
-      if (!activityAllDay) {
+      if (!effectiveAllDay) {
         const availability = await checkScheduleAvailability(session.access_token, {
           scheduledAt: startsAt,
           durationMinutes: activityDurationMinutes,
-          allDay: activityAllDay,
+          allDay: effectiveAllDay,
           excludeItemId: editingScheduleItem?.id,
           excludePlanId: editingRecurringPlan?.id,
         });
@@ -606,8 +613,8 @@ function AppContent() {
         await updateScheduleItem(session.access_token, editingScheduleItem.id, {
           title: activityTitle.trim(),
           scheduledAt: startsAt,
-          durationMinutes: activityAllDay ? 1_440 : activityDurationMinutes,
-          allDay: activityAllDay,
+          durationMinutes: effectiveAllDay ? 1_440 : activityDurationMinutes,
+          allDay: effectiveAllDay,
           notes: activityNotes.trim() || null,
         });
       } else if (editingRecurringPlan) {
@@ -623,8 +630,8 @@ function AppContent() {
           currency: activityPlanType === "payment" ? activityCurrency : null,
           frequency: activityRepeat,
           startsAt,
-          durationMinutes: activityAllDay ? 1_440 : activityDurationMinutes,
-          allDay: activityAllDay,
+          durationMinutes: effectiveAllDay ? 1_440 : activityDurationMinutes,
+          allDay: effectiveAllDay,
           endsAt,
         });
       } else if (activityRepeat === "none") {
@@ -632,8 +639,8 @@ function AppContent() {
           title: activityTitle.trim(),
           itemType: "task",
           scheduledAt: startsAt,
-          durationMinutes: activityAllDay ? 1_440 : activityDurationMinutes,
-          allDay: activityAllDay,
+          durationMinutes: effectiveAllDay ? 1_440 : activityDurationMinutes,
+          allDay: effectiveAllDay,
           notes: activityNotes.trim() || null,
           reminderOffsets: [userProfile?.defaultReminderMinutes ?? 30],
         });
@@ -647,8 +654,8 @@ function AppContent() {
           currency: activityPlanType === "payment" ? activityCurrency : null,
           frequency: activityRepeat,
           startsAt,
-          durationMinutes: activityAllDay ? 1_440 : activityDurationMinutes,
-          allDay: activityAllDay,
+          durationMinutes: effectiveAllDay ? 1_440 : activityDurationMinutes,
+          allDay: effectiveAllDay,
           endsAt,
           reminderOffsets: [userProfile?.defaultReminderMinutes ?? 30],
           calendarSyncEnabled: userProfile?.calendarSyncEnabled ?? true,

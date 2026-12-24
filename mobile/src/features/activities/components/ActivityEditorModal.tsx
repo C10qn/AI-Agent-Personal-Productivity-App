@@ -22,6 +22,7 @@ export function ActivityEditorModal(props: Props) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const repeatOptions = (props.allowNoRepeat ? ["none", "daily", "weekly", "monthly", "yearly"] : ["daily", "weekly", "monthly", "yearly"]) as ActivityRepeat[];
   const recurring = props.showRepeat && props.repeat !== "none";
+  const recurringPayment = recurring && props.planType === "payment";
 
   return <Modal animationType="fade" transparent visible={props.visible} onRequestClose={props.onClose}>
     <ModalBackdrop disabled={props.saving} onDismiss={props.onClose} style={styles.backdrop}>
@@ -39,26 +40,26 @@ export function ActivityEditorModal(props: Props) {
           {recurring && props.planType !== "agent_task" ? <View style={styles.fieldGroup}>
             <Text style={[styles.label, { color: colors.text }]}>Plan type</Text>
             <View style={styles.choices}>{(["activity", "payment"] as const).map((option) => <Choice key={option} active={props.planType === option} disabled={props.saving} label={option === "payment" ? "Payment" : "Activity"} onPress={() => props.onPlanTypeChange(option)} />)}</View>
-            {props.planType === "payment" ? <FloatingLabelInput editable={!props.saving} errorText={props.errors.amount} inputMode="decimal" keyboardType="decimal-pad" label={`Amount (${props.currency})`} onChangeText={props.onAmountChange} value={props.amount} /> : null}
+            {props.planType === "payment" ? <FloatingLabelInput editable={!props.saving} errorText={props.errors.amount} inputMode="decimal" keyboardType="decimal-pad" label="Amount" onChangeText={props.onAmountChange} value={props.amount} /> : null}
           </View> : null}
 
-          <Section open={timingOpen} title="Timing" onPress={() => setTimingOpen((value) => !value)}>
-            <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: props.allDay }} aria-checked={props.allDay} disabled={props.saving} onPress={() => props.onAllDayChange(!props.allDay)} style={[styles.allDayToggle, { backgroundColor: props.allDay ? colors.primarySoft : colors.surfaceMuted }]}>
+          <Section open={timingOpen} title={recurringPayment ? "Due date" : "Timing"} onPress={() => setTimingOpen((value) => !value)}>
+            {!recurringPayment ? <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: props.allDay }} aria-checked={props.allDay} disabled={props.saving} onPress={() => props.onAllDayChange(!props.allDay)} style={[styles.allDayToggle, { backgroundColor: props.allDay ? colors.primarySoft : colors.surfaceMuted }]}>
               <View style={[styles.toggleKnob, { borderColor: props.allDay ? colors.primary : colors.textMuted }, props.allDay && { backgroundColor: colors.primary }]} />
               <Text style={[styles.allDayText, { color: props.allDay ? colors.primary : colors.text }]}>All-day</Text>
-            </Pressable>
-            <DateTimeField label="Start date" mode="date" value={props.date} disabled={props.saving} onChange={props.onDateChange} />
-            {!props.allDay ? <DateTimeField label="Start time" mode="time" value={props.time} disabled={props.saving} onChange={props.onTimeChange} /> : null}
+            </Pressable> : null}
+            <DateTimeField label={recurringPayment ? "First due date" : "Start date"} mode="date" value={props.date} disabled={props.saving} onChange={props.onDateChange} />
+            {!props.allDay && !recurringPayment ? <DateTimeField label="Start time" mode="time" value={props.time} disabled={props.saving} onChange={props.onTimeChange} /> : null}
             {props.errors.timing ? <Text accessibilityLiveRegion="polite" style={[styles.fieldError, { color: colors.danger }]}>{props.errors.timing}</Text> : null}
-            {!props.allDay ? <View style={styles.fieldGroup}><Text style={[styles.label, { color: colors.text }]}>Duration</Text><View style={styles.choices}>{[30, 60, 90, 120].map((minutes) => <Choice key={minutes} active={props.durationMinutes === minutes} disabled={props.saving} label={minutes < 60 ? `${minutes} min` : `${minutes / 60} hr`} onPress={() => props.onDurationChange(minutes)} />)}</View></View> : null}
+            {!props.allDay && !recurringPayment ? <View style={styles.fieldGroup}><Text style={[styles.label, { color: colors.text }]}>Duration</Text><View style={styles.choices}>{[30, 60, 90, 120].map((minutes) => <Choice key={minutes} active={props.durationMinutes === minutes} disabled={props.saving} label={minutes < 60 ? `${minutes} min` : `${minutes / 60} hr`} onPress={() => props.onDurationChange(minutes)} />)}</View></View> : null}
           </Section>
 
           <Section open={detailsOpen} title="More details" onPress={() => setDetailsOpen((value) => !value)}>
-            {recurring ? <View style={styles.row}><DateTimeField label="End date (optional)" mode="date" value={props.endDate} disabled={props.saving} onChange={props.onEndDateChange} /><DateTimeField label="End time (optional)" mode="time" value={props.endTime} disabled={props.saving} onChange={props.onEndTimeChange} /></View> : null}
+            {recurring ? recurringPayment ? <DateTimeField label="Stop repeating on (optional)" mode="date" value={props.endDate} disabled={props.saving} onChange={props.onEndDateChange} /> : <View style={styles.row}><DateTimeField label="End date (optional)" mode="date" value={props.endDate} disabled={props.saving} onChange={props.onEndDateChange} /><DateTimeField label="End time (optional)" mode="time" value={props.endTime} disabled={props.saving} onChange={props.onEndTimeChange} /></View> : null}
             <FloatingLabelInput editable={!props.saving} label="Notes" multiline optional onChangeText={props.onNotesChange} value={props.notes} />
           </Section>
 
-          {props.availability ? <View style={[styles.conflict, { backgroundColor: colors.warningSoft, borderColor: colors.warning }]}><Text style={[styles.conflictTitle, { color: colors.warning }]}>Time conflict</Text><Text style={[styles.conflictText, { color: colors.warning }]}>{props.availability.conflicts.map((item) => item.title).join(", ")} already overlaps this time.</Text>{props.availability.suggestions.map((suggestion) => <Pressable key={suggestion} onPress={() => props.onSelectSuggestion(suggestion)} style={[styles.suggestion, { backgroundColor: colors.surface, borderColor: colors.warning }]}><Text style={[styles.suggestionText, { color: colors.warning }]}>Use {new Date(suggestion).toLocaleTimeString("en-MY", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kuala_Lumpur" })}</Text></Pressable>)}<Pressable onPress={props.onKeepConflictingTime}><Text style={[styles.keepText, { color: colors.warning }]}>Keep this time anyway</Text></Pressable></View> : null}
+          {!recurringPayment && props.availability ? <View style={[styles.conflict, { backgroundColor: colors.warningSoft, borderColor: colors.warning }]}><Text style={[styles.conflictTitle, { color: colors.warning }]}>Time conflict</Text><Text style={[styles.conflictText, { color: colors.warning }]}>{props.availability.conflicts.map((item) => item.title).join(", ")} already overlaps this time.</Text>{props.availability.suggestions.map((suggestion) => <Pressable key={suggestion} onPress={() => props.onSelectSuggestion(suggestion)} style={[styles.suggestion, { backgroundColor: colors.surface, borderColor: colors.warning }]}><Text style={[styles.suggestionText, { color: colors.warning }]}>Use {new Date(suggestion).toLocaleTimeString("en-MY", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kuala_Lumpur" })}</Text></Pressable>)}<Pressable onPress={props.onKeepConflictingTime}><Text style={[styles.keepText, { color: colors.warning }]}>Keep this time anyway</Text></Pressable></View> : null}
         </ScrollView>
         <View style={[styles.actions, { borderTopColor: colors.border }]}><Pressable disabled={props.saving} onPress={props.onClose} style={styles.cancel}><Text style={[styles.cancelText, { color: colors.text }]}>Cancel</Text></Pressable><Pressable disabled={props.saving} onPress={props.onSave} style={[styles.save, { backgroundColor: colors.primary }]}><Text style={[styles.saveText, { color: colors.textInverse }]}>{props.saving ? "Saving…" : "Save"}</Text></Pressable></View>
       </View>

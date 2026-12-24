@@ -30,9 +30,10 @@ export function AgendaChecklistItem({ reminder, completing, onComplete }: Props)
   const titleOpacity = progress.interpolate({ inputRange: [0, 1], outputRange: [1, 0.45] });
   const ruleScale = progress.interpolate({ inputRange: [0, 0.12, 0.84, 1], outputRange: [0, 0, 1, 1] });
   const readOnly = reminder.readOnly || reminder.source === "device_calendar";
+  const dateOnlyPayment = reminder.allDay && reminder.planType === "payment";
 
-  return <View style={[styles.row, reminder.allDay && { backgroundColor: colors.primarySoft }, { borderBottomColor: colors.border }]}>
-    <Text style={[styles.time, { color: reminder.allDay ? colors.primary : colors.textMuted }]}>{reminder.allDay ? "All day" : formatTime(reminder.effectiveFor)}</Text>
+  return <View style={[styles.row, reminder.allDay && !dateOnlyPayment && { backgroundColor: colors.primarySoft }, { borderBottomColor: colors.border }]}>
+    <Text style={[styles.time, { color: reminder.allDay && !dateOnlyPayment ? colors.primary : colors.textMuted }]}>{dateOnlyPayment ? "Due" : reminder.allDay ? "All day" : formatTime(reminder.effectiveFor)}</Text>
     <View style={styles.titleArea}>
       <Animated.Text numberOfLines={1} style={[styles.title, { color: colors.text, opacity: titleOpacity }]}>{reminder.title}</Animated.Text>
       <Animated.View pointerEvents="none" style={[styles.strike, { backgroundColor: colors.textMuted, transform: [{ scaleX: ruleScale }] }]} />
